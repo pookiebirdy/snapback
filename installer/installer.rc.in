@@ -1,0 +1,4 @@
+// installer.rc.in — Win32 installer icon, manifest, and embedded Snapback.exe RCDATA payload.
+101 ICON "@SNAPBACK_ICON_PATH@"
+1 24 "@SNAPBACK_MANIFEST_PATH@"
+201 RCDATA "@SNAPBACK_PAYLOAD_PATH@"

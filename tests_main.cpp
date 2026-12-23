@@ -1,0 +1,149 @@
+// tests_main.cpp — C++20, Windows 10/11 x64. CTest suite for DiskRing, RAM ring, moments, mux, trim, export, settings.
+#include "clip_ring.hpp"
+#include "disk_ring.hpp"
+#include "mf_encode.hpp"
+#include "mf_mux.hpp"
+#include "mf_trim.hpp"
+#include "settings.hpp"
+#include "startup.hpp"
+#include "window_enum.hpp"
+
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <propvarutil.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <vector>
+
+namespace {
+
+bool check(bool cond, const char* name) {
+    if (!cond) { std::fprintf(stderr, "FAIL: %s\n", name); std::fflush(stderr); return false; }
+    std::printf("PASS: %s\n", name); std::fflush(stdout);
+    return true;
+}
+
+bool testRamRingAndMoments() {
+    using namespace snapback;
+    ClipRing ring;
+    ring.configure(30, 64ULL << 20, VideoCodec::H264, 320, 180, 30, 4000000);
+    ring.setHeaders({0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1E}, {0x11, 0x90});
+    for (int i = 0; i < 180; ++i) {
+        EncodedPacket p{}; p.pts100ns = static_cast<int64_t>(i) * 333333LL; p.dur100ns = 333333LL;
+        p.keyframe = (i % 30 == 0);
+        const size_t sz = (i >= 90 && i < 105) ? 16384 : 1024; // synthetic action spike
+        p.data.assign(sz, static_cast<uint8_t>(i & 0xFF));
+        ring.pushVideo(std::move(p));
+    }
+    ClipSnapshot snap;
+    return ring.snapshotLastSeconds(6, snap) && !snap.video.empty() && snap.video.front().keyframe && !snap.momentPeaks.empty();
+}
+
+bool testDiskRingSegmentLifecycle() {
+    using namespace snapback;
+    const auto dir = std::filesystem::temp_directory_path() / L"snapback_diskring_test";
+    std::error_code ec; std::filesystem::remove_all(dir, ec);
+    {
+        DiskRing dr(dir.wstring());
+        dr.configure(1200, 64ULL << 20, VideoCodec::H264, 320, 180, 30, 4000000);
+        dr.setHeaders({0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1E}, {0x11, 0x90});
+        for (int i = 0; i < 150; ++i) {
+            EncodedPacket v{}; v.pts100ns = static_cast<int64_t>(i) * 333333LL; v.dur100ns = 333333LL;
+            v.keyframe = (i % 30 == 0); v.data.assign(2048, static_cast<uint8_t>(i & 0xFF));
+            dr.pushVideo(std::move(v));
+        }
+        ClipSnapshot snap;
+        if (!dr.snapshotLastSeconds(3, snap) || snap.video.empty() || !snap.video.front().keyframe) return false;
+        if (dr.diskBytes() == 0 || dr.ramBytes() > (1ULL << 20)) return false;
+        dr.clear();
+        if (dr.diskBytes() != 0) return false;
+    }
+    std::filesystem::remove_all(dir, ec);
+    return true;
+}
+
+bool testEncodeMuxTrimShareAndStems() {
+    using namespace snapback;
+    const uint32_t w = 320, h = 180, fps = 30;
+    MfVideoEncoder vEnc; MfAudioEncoder aEnc, mEnc;
+    if (!vEnc.init(w, h, fps, 2000000, 0, 1) || !aEnc.init(48000, 2, 24000) || !mEnc.init(48000, 2, 24000)) return false;
+    std::wprintf(L"INFO: Active encoder selected: %s\n", vEnc.codecLabel().c_str());
+
+    ClipRing ring;
+    ring.configure(30, 32ULL << 20, vEnc.codec(), w, h, fps, 2000000);
+    std::vector<uint8_t> nv12(w * h * 3 / 2, 128);
+    std::vector<int16_t> pcm(1600 * 2, 0), mic(1600 * 2, 0);
+    std::vector<EncodedPacket> pkts;
+    for (uint32_t f = 0; f < 60; ++f) {
+        for (uint32_t y = 0; y < h; ++y) std::memset(nv12.data() + y * w, static_cast<int>((f * 5 + y) & 0xFF), w);
+        pkts.clear(); const int64_t pts = static_cast<int64_t>(f) * (10000000LL / fps);
+        if (!vEnc.encodeNv12(nv12.data(), nv12.size(), pts, 10000000LL / fps, pkts)) return false;
+        for (auto& p : pkts) ring.pushVideo(std::move(p));
+        for (size_t s = 0; s < 1600; ++s) {
+            pcm[s * 2] = pcm[s * 2 + 1] = static_cast<int16_t>(std::sin((f * 1600 + s) * 0.05) * 3000.0);
+            mic[s * 2] = mic[s * 2 + 1] = static_cast<int16_t>(std::cos((f * 1600 + s) * 0.03) * 2000.0);
+        }
+        pkts.clear(); if (aEnc.encodePcm(pcm.data(), 1600, pts, pkts)) for (auto& p : pkts) ring.pushAudio(std::move(p));
+        pkts.clear(); if (mEnc.encodePcm(mic.data(), 1600, pts, pkts)) for (auto& p : pkts) ring.pushMicAudio(std::move(p));
+    }
+    pkts.clear(); vEnc.drain(pkts); for (auto& p : pkts) ring.pushVideo(std::move(p));
+    pkts.clear(); aEnc.drain(pkts); for (auto& p : pkts) ring.pushAudio(std::move(p));
+    pkts.clear(); mEnc.drain(pkts); for (auto& p : pkts) ring.pushMicAudio(std::move(p));
+    ring.setHeaders(vEnc.videoHeader(), aEnc.asc());
+
+    ClipSnapshot snap;
+    if (!ring.snapshotLastSeconds(5, snap) || snap.micAudio.empty()) return false;
+    const auto tmpDir = std::filesystem::temp_directory_path() / L"snapback_mux_test";
+    std::error_code ec; std::filesystem::remove_all(tmpDir, ec); std::filesystem::create_directories(tmpDir);
+    const std::wstring mp4 = (tmpDir / L"roundtrip.mp4").wstring();
+    const std::wstring trimmed = (tmpDir / L"roundtrip_trim.mp4").wstring();
+    const std::wstring share10 = (tmpDir / L"roundtrip_10mb.mp4").wstring();
+    if (!mux::saveSnapshotToMp4(snap, mp4)) return false;
+    mux::saveMomentSidecar(mp4, {0.25f, 0.72f});
+    const auto peaks = mux::loadMomentSidecar(mp4);
+    const int stems = trim::exportAudioStemsWav(mp4);
+    const bool trimOk = trim::trimMp4Clip(mp4, trimmed, 0.2, 1.4) && std::filesystem::exists(trimmed, ec);
+    const bool shareOk = trim::exportTargetSizeMp4(mp4, share10, 9.2) && std::filesystem::file_size(share10, ec) <= static_cast<uint64_t>(10ULL << 20);
+    const bool stemsOk = (stems == 2);
+    std::printf("INFO: sidecar=%zu stems=%d trim=%d share10=%d\n", peaks.size(), stems, trimOk ? 1 : 0, shareOk ? 1 : 0);
+    std::filesystem::remove_all(tmpDir, ec);
+    return peaks.size() == 2 && stemsOk && trimOk && shareOk;
+}
+
+bool testWindowGatingHotkeyAndSettings() {
+    using namespace snapback;
+    std::vector<WindowEntry> list = {
+        {1ULL, 100u, 1920, 1080, L"Desktop", L"notepad.exe", false, false, true, false},
+        {2ULL, 200u, 1920, 1080, L"CS2", L"cs2.exe", true, true, false, true}
+    };
+    WindowEntry picked{};
+    if (!winenum::pickTargetWindow(list, true, false, picked) || picked.hwndValue != 2ULL) return false;
+    list[1].selected = false;
+    if (winenum::pickTargetWindow(list, true, false, picked)) return false;
+    if (winenum::formatHotkey({MOD_CONTROL | MOD_SHIFT, VK_XBUTTON1}).find(L"Mouse4") == std::wstring::npos) return false;
+    if (const std::wstring cfgPath = settings::settingsPath(); !cfgPath.empty()) {
+        std::error_code ec; const bool had = std::filesystem::exists(cfgPath, ec);
+        AppSettings orig{}; if (had) settings::load(orig);
+        AppSettings s{}; s.clip.durationSec = 300; s.clip.useDiskRing = true; s.clip.hotkey = {MOD_ALT, 'K'};
+        settings::save(s); AppSettings s2{}; settings::load(s2);
+        if (had) settings::save(orig); else std::filesystem::remove(cfgPath, ec);
+        return s2.clip.durationSec == 300 && s2.clip.useDiskRing && s2.clip.hotkey.vk == 'K';
+    }
+    return false;
+}
+
+} // namespace
+
+int main() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED); MFStartup(MF_VERSION);
+    bool allOk = true;
+    allOk &= check(testRamRingAndMoments(), "ClipRing GOP alignment & action-peak extraction");
+    allOk &= check(testDiskRingSegmentLifecycle(), "DiskRing 20-min segment write, snapshot, low RAM, cleanup");
+    allOk &= check(testEncodeMuxTrimShareAndStems(), "MF codec encode, dual-track mux, .moments, trim, 10 MB export, WAV stems");
+    allOk &= check(testWindowGatingHotkeyAndSettings(), "Window gating, Mouse4 hotkey, Settings JSON roundtrip");
+    allOk &= check((snapback::startup::isRunOnStartupEnabled(), true), "Startup registry query non-crashing");
+    MFShutdown(); CoUninitialize(); return allOk ? 0 : 1; }

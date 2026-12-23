@@ -1,0 +1,13 @@
+# Build artifacts
+build/
+out/
+_runs/
+*.user
+*.suo
+*.log
+*.pdb
+*.obj
+*.ilk
+.vs/
+CMakeCache.txt
+CMakeFiles/
