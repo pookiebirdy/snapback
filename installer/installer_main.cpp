@@ -73,7 +73,7 @@ void drawInstallerFrame(HWND hwnd, SceneBg& bg, GfxD2D& gfx, UiWidgets& w, const
 
     y += 42.f;
     if (phase == 0) {
-        w.toggle(12, {x, y, x + cw, y + 28.f}, L"Start with Windows", L"", optStart);
+        w.toggle(12, {x, y, x + cw, y + 28.f}, L"Boot up with Windows", L"", optStart);
         y += 32.f;
         w.toggle(13, {x, y, x + cw, y + 28.f}, L"Desktop shortcut", L"", optDesk);
     } else {
