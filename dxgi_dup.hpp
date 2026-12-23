@@ -15,6 +15,7 @@ public:
     bool start(ID3D11Device* d3dDev, HWND targetHwnd);
     bool pollLatestFrame(Microsoft::WRL::ComPtr<ID3D11Texture2D>& outTex, uint32_t& outW, uint32_t& outH);
     bool isAlive() const;
+    bool isOccluded() const { return occluded_; }
     void stop();
 
 private:
@@ -26,6 +27,7 @@ private:
     HWND hwnd_ = nullptr;
     uint32_t cropW_ = 0, cropH_ = 0;
     bool accessLost_ = false;
+    bool occluded_ = false;
 };
 
 } // namespace snapback

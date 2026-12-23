@@ -76,7 +76,7 @@ void renderClipView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_R
     auto [dx5, dy5] = snap(0.19f, -56.f, 38.f);
     auto [dx6, dy6] = snap(0.22f, 56.f, 38.f);
     const std::wstring hkLbl = winenum::formatHotkey(cfg.clip.hotkey);
-    if (w.button(104, mv({x, y, x + cw - 150.f, y + 40.f}, dx5, dy5), L"Snap Clip  (" + hkLbl + L")", true, rt.engine.capturing)) res.clipNowClicked = true;
+    if (w.button(104, mv({x, y, x + cw - 150.f, y + 40.f}, dx5, dy5), L"Snap Clip  (" + hkLbl + L")", true, rt.engine.capturing || rt.engine.bufferedSec >= 0.6)) res.clipNowClicked = true;
     if (w.button(105, mv({x + cw - 140.f, y, x + cw, y + 40.f}, dx6, dy6), L"Open Folder", false)) res.openFolderClicked = true;
 
     y += 54.f;
@@ -92,10 +92,11 @@ void renderClipView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_R
     wchar_t foot[160]{};
     const auto& tel = rt.engine;
     const wchar_t* ringMode = tel.diskRingActive ? L"Disk" : L"RAM";
-    if (tel.capturing) std::swprintf(foot, 160, L"%ux%u · %s · %s · %.0fs · %.1f MB", tel.encodeW, tel.encodeH, tel.codecLabel.c_str(), ringMode, tel.bufferedSec, tel.processWsMb);
+    if (tel.pausedOccluded) std::swprintf(foot, 160, L"Paused · window covered · %s · %.0fs · %.1f MB", ringMode, tel.bufferedSec, tel.processWsMb);
+    else if (tel.capturing) std::swprintf(foot, 160, L"%ux%u · %s · %s · %.0fs · %.1f MB", tel.encodeW, tel.encodeH, tel.codecLabel.c_str(), ringMode, tel.bufferedSec, tel.processWsMb);
     else std::swprintf(foot, 160, L"Idle · %s · %.1f MB", ringMode, tel.processWsMb);
     auto [fx, fy] = snap(0.36f, 0.f, 24.f);
-    gfx.drawText(foot, mv({x, card.bottom - 28.f, x + cw, card.bottom - 8.f}, fx, fy), 4, tel.capturing ? pal.statusOk : pal.textMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+    gfx.drawText(foot, mv({x, card.bottom - 28.f, x + cw, card.bottom - 8.f}, fx, fy), 4, tel.capturing ? pal.statusOk : (tel.pausedOccluded ? pal.accent : pal.textMuted), DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
 } // namespace snapback

@@ -87,6 +87,7 @@ bool WgcCapturer::pollLatestFrame(Microsoft::WRL::ComPtr<ID3D11Texture2D>& outTe
 }
 
 bool WgcCapturer::isAlive() const { return impl_->useDxgi ? impl_->dxgi.isAlive() : (impl_->session != nullptr && !closed_.load() && IsWindow(hwnd_)); }
+bool WgcCapturer::isOccluded() const { return impl_->useDxgi && impl_->dxgi.isOccluded(); }
 
 void WgcCapturer::stop() {
     impl_->dxgi.stop(); impl_->useDxgi = false;

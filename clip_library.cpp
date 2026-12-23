@@ -99,7 +99,9 @@ ID2D1Bitmap1* ClipLibrary::getOrLoadThumb(ID2D1DeviceContext* dc, const std::wst
     LONG stride = static_cast<LONG>(w) * 4;
     if (mt) { UINT32 sTmp = 0; if (SUCCEEDED(mt->GetUINT32(MF_MT_DEFAULT_STRIDE, &sTmp))) stride = static_cast<LONG>(sTmp); }
 
-    PROPVARIANT seek{}; InitPropVariantFromInt64(10000000LL, &seek);
+    LONGLONG seekPos = 10000000LL;
+    if (auto cit = metaCache_.find(fullPath); cit != metaCache_.end() && cit->second.durationSec < 1.5) seekPos = 0LL;
+    PROPVARIANT seek{}; InitPropVariantFromInt64(seekPos, &seek);
     reader->SetCurrentPosition(GUID_NULL, seek); PropVariantClear(&seek);
 
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> bmp;

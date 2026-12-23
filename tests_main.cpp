@@ -56,8 +56,10 @@ bool testDiskRingSegmentLifecycle() {
             v.keyframe = (i % 30 == 0); v.data.assign(2048, static_cast<uint8_t>(i & 0xFF));
             dr.pushVideo(std::move(v));
         }
+        EncodedPacket lateAud{}; lateAud.pts100ns = 150000000LL; lateAud.dur100ns = 213333LL; lateAud.data.assign(256, 0xAA);
+        dr.pushAudio(std::move(lateAud));
         ClipSnapshot snap;
-        if (!dr.snapshotLastSeconds(3, snap) || snap.video.empty() || !snap.video.front().keyframe) return false;
+        if (!dr.snapshotLastSeconds(3, snap) || snap.video.empty() || !snap.video.front().keyframe || !snap.audio.empty()) return false;
         if (dr.diskBytes() == 0 || dr.ramBytes() > (1ULL << 20)) return false;
         dr.clear();
         if (dr.diskBytes() != 0) return false;

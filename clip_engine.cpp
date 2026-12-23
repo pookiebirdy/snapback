@@ -84,7 +84,7 @@ bool ClipEngine::triggerClip() {
     AppSettings c; EngineTelemetry tel;
     { std::lock_guard<std::mutex> lk(cfgMtx_); c = cfg_; }
     { std::lock_guard<std::mutex> lk(stateMtx_); tel = telemetry_; }
-    if (!tel.armed || !tel.capturing) {
+    if (!tel.armed || (!tel.capturing && !tel.pausedOccluded && tel.bufferedSec < 0.6)) {
         std::lock_guard<std::mutex> lk(noticeMtx_);
         savedPath_.clear();
         saveError_ = L"Select and open a game window first";
@@ -95,7 +95,10 @@ bool ClipEngine::triggerClip() {
     ClipSnapshot snap;
     const bool ok = c.clip.useDiskRing ? diskRing_.snapshotLastSeconds(c.clip.durationSec, snap)
                                        : ramRing_.snapshotLastSeconds(c.clip.durationSec, snap);
-    if (!ok) {
+    const double spanSec = (ok && snap.video.size() >= 2)
+        ? static_cast<double>(snap.video.back().pts100ns + std::max<int64_t>(snap.video.back().dur100ns, 10000LL) - snap.video.front().pts100ns) / 10000000.0
+        : 0.0;
+    if (!ok || spanSec < 0.6) {
         std::lock_guard<std::mutex> lk(noticeMtx_);
         savedPath_.clear();
         saveError_ = L"Replay buffer warming up — retry in 1s";
@@ -113,8 +116,8 @@ void ClipEngine::saveSnapshotAsync(ClipSnapshot snap, ClipConfig clipCfg, std::w
     activeSaves_.fetch_add(1);
     std::thread([this, snap = std::move(snap), clipCfg = std::move(clipCfg), exeName = std::move(exeName)]() mutable {
         const auto t0 = std::chrono::steady_clock::now();
-        const int actualSec = std::max(1, static_cast<int>(std::round(
-            static_cast<double>(snap.video.back().pts100ns - snap.video.front().pts100ns) / 10000000.0)));
+        const int64_t total100 = snap.video.back().pts100ns + std::max<int64_t>(snap.video.back().dur100ns, 10000LL) - snap.video.front().pts100ns;
+        const int actualSec = std::max(1, static_cast<int>(std::round(static_cast<double>(total100) / 10000000.0)));
         const std::wstring outPath = mux::buildClipFilePath(clipCfg, exeName, actualSec);
         const bool ok = mux::saveSnapshotToMp4(snap, outPath);
         if (ok) {

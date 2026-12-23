@@ -26,17 +26,17 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_
     gfx.drawText(bindLbl, mv({lx + 10.f, y, lx + lw - 110.f, y + 32.f}, l0x, l0y), 2, rt.capturingHotkey ? pal.accent : pal.textPrimary);
     if (w.button(501, mv({lx + lw - 94.f, y, lx + lw, y + 32.f}, l0x, l0y), rt.capturingHotkey ? L"Cancel" : L"Rebind", rt.capturingHotkey)) rt.capturingHotkey = !rt.capturingHotkey;
 
-    y += 42.f;
+    y += 40.f;
     auto [l1x, l1y] = snap(0.08f, -60.f, -14.f);
     gfx.drawText(L"Video Codec", mv({lx, y, lx + lw, y + 15.f}, l1x, l1y), 3, pal.textMuted);
     if (w.segmented(502, mv({lx, y + 17.f, lx + lw, y + 45.f}, l1x, l1y), {L"Auto", L"AV1", L"HEVC", L"H.264"}, cfg.clip.codecPref)) res.settingsDirty = true;
 
-    y += 52.f;
+    y += 48.f;
     auto [l2x, l2y] = snap(0.11f, -58.f, 0.f);
     gfx.drawText(L"Quality", mv({lx, y, lx + lw, y + 15.f}, l2x, l2y), 3, pal.textMuted);
     if (w.segmented(503, mv({lx, y + 17.f, lx + lw, y + 45.f}, l2x, l2y), {L"Compact", L"Balanced", L"Crisp"}, cfg.clip.qualityPreset)) res.settingsDirty = true;
 
-    y += 52.f;
+    y += 48.f;
     auto [l3x, l3y] = snap(0.14f, -56.f, 8.f);
     int fpsIdx = (cfg.clip.fps == 30) ? 0 : 1;
     gfx.drawText(L"Frame Rate", mv({lx, y, lx + 148.f, y + 15.f}, l3x, l3y), 3, pal.textMuted);
@@ -44,23 +44,26 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_
     gfx.drawText(L"Resolution", mv({lx + 158.f, y, lx + lw, y + 15.f}, l3x, l3y), 3, pal.textMuted);
     if (w.segmented(505, mv({lx + 158.f, y + 17.f, lx + lw, y + 45.f}, l3x, l3y), {L"Native", L"1080p", L"720p"}, cfg.clip.resPreset)) res.settingsDirty = true;
 
-    y += 52.f;
+    y += 48.f;
     auto [l4x, l4y] = snap(0.17f, -54.f, 14.f);
     float mbps = static_cast<float>(cfg.clip.bitrateMbps);
     if (w.slider(506, mv({lx, y, lx + lw, y + 40.f}, l4x, l4y), L"Bitrate Cap", mbps, 4.f, 50.f, L" Mbps")) { cfg.clip.bitrateMbps = static_cast<int>(std::round(mbps)); res.settingsDirty = true; }
 
-    y += 46.f;
+    y += 42.f;
     auto [l5x, l5y] = snap(0.20f, -52.f, 22.f);
-    if (w.toggle(507, mv({lx, y, lx + lw, y + 28.f}, l5x, l5y), L"Disk Buffer", L"", cfg.clip.useDiskRing)) res.settingsDirty = true;
-    y += 33.f;
-    if (w.toggle(508, mv({lx, y, lx + lw, y + 28.f}, l5x, l5y), L"Skip Idle Frames", L"", cfg.clip.adaptiveIdleSkip)) res.settingsDirty = true;
-    y += 33.f;
-    if (w.toggle(509, mv({lx, y, lx + lw, y + 28.f}, l5x, l5y), L"Focused Window Only", L"", cfg.clip.onlyWhenFocused)) res.settingsDirty = true;
-    y += 33.f;
-    if (w.toggle(510, mv({lx, y, lx + lw, y + 28.f}, l5x, l5y), L"Run on Startup", L"", cfg.startup.runOnStartup)) res.settingsDirty = true;
-    y += 33.f;
-    if (w.toggle(511, mv({lx, y, lx + lw, y + 28.f}, l5x, l5y), L"Start in Tray", L"", cfg.startup.startMinimized)) res.settingsDirty = true;
-    y += 38.f;
+    if (w.toggle(507, mv({lx, y, lx + lw, y + 26.f}, l5x, l5y), L"Disk Buffer", L"", cfg.clip.useDiskRing)) res.settingsDirty = true;
+    y += 29.f;
+    if (w.toggle(508, mv({lx, y, lx + lw, y + 26.f}, l5x, l5y), L"Skip Idle Frames", L"", cfg.clip.adaptiveIdleSkip)) res.settingsDirty = true;
+    y += 29.f;
+    if (w.toggle(509, mv({lx, y, lx + lw, y + 26.f}, l5x, l5y), L"Focused Window Only", L"", cfg.clip.onlyWhenFocused)) res.settingsDirty = true;
+    y += 29.f;
+    bool behindWin = !cfg.clip.hideCaptureBorder;
+    if (w.toggle(513, mv({lx, y, lx + lw, y + 26.f}, l5x, l5y), L"Capture Behind Windows", L"", behindWin)) { cfg.clip.hideCaptureBorder = !behindWin; res.settingsDirty = true; }
+    y += 29.f;
+    if (w.toggle(510, mv({lx, y, lx + lw, y + 26.f}, l5x, l5y), L"Run on Startup", L"", cfg.startup.runOnStartup)) res.settingsDirty = true;
+    y += 29.f;
+    if (w.toggle(511, mv({lx, y, lx + lw, y + 26.f}, l5x, l5y), L"Start in Tray", L"", cfg.startup.startMinimized)) res.settingsDirty = true;
+    y += 34.f;
     auto [l6x, l6y] = snap(0.26f, -64.f, 36.f);
     if (w.button(512, mv({lx, y, lx + lw, y + 32.f}, l6x, l6y), L"Reset Defaults", false)) res.resetClicked = true;
 

@@ -20,6 +20,7 @@ public:
     bool pollLatestFrame(Microsoft::WRL::ComPtr<ID3D11Texture2D>& outTex, uint32_t& outW, uint32_t& outH);
     void stop();
     bool isAlive() const;
+    bool isOccluded() const;
     HWND targetHwnd() const { return hwnd_; }
 
 private:

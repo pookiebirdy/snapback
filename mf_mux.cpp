@@ -103,11 +103,16 @@ bool saveSnapshotToMp4(const ClipSnapshot& snap, const std::wstring& outPath) {
     if (hasMic && !addAac(micIdx)) hasMic = false;
     if (FAILED(writer->BeginWriting())) return false;
 
-    const int64_t basePts = snap.video.front().pts100ns; size_t vi = 0, ai = 0, mi = 0;
+    const int64_t basePts = snap.video.front().pts100ns;
+    const int64_t vidEnd = std::max<int64_t>(0, snap.video.back().pts100ns - basePts + std::max<int64_t>(snap.video.back().dur100ns, 10000LL));
+    size_t vi = 0, ai = 0, mi = 0;
     while (vi < snap.video.size() || (hasAud && ai < snap.audio.size()) || (hasMic && mi < snap.micAudio.size())) {
+        while (hasAud && ai < snap.audio.size() && (snap.audio[ai].pts100ns - basePts) > vidEnd + 50000LL) ai = snap.audio.size();
+        while (hasMic && mi < snap.micAudio.size() && (snap.micAudio[mi].pts100ns - basePts) > vidEnd + 50000LL) mi = snap.micAudio.size();
         const int64_t vP = (vi < snap.video.size()) ? std::max<int64_t>(0, snap.video[vi].pts100ns - basePts) : INT64_MAX;
         const int64_t aP = (hasAud && ai < snap.audio.size()) ? std::max<int64_t>(0, snap.audio[ai].pts100ns - basePts) : INT64_MAX;
         const int64_t mP = (hasMic && mi < snap.micAudio.size()) ? std::max<int64_t>(0, snap.micAudio[mi].pts100ns - basePts) : INT64_MAX;
+        if (vP == INT64_MAX && aP == INT64_MAX && mP == INT64_MAX) break;
         if (vP <= aP && vP <= mP) writePacketSample(writer.Get(), vidIdx, snap.video[vi++], vP, true);
         else if (aP <= mP) writePacketSample(writer.Get(), audIdx, snap.audio[ai++], aP, false);
         else writePacketSample(writer.Get(), micIdx, snap.micAudio[mi++], mP, false);

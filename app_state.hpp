@@ -97,7 +97,7 @@ struct ClipRecord {
 struct ToastState { std::wstring text; float timer = 0.0f, duration = 2.4f; };
 
 struct EngineTelemetry {
-    bool capturing = false, armed = false, usingProcessAudio = false, diskRingActive = false;
+    bool capturing = false, armed = false, pausedOccluded = false, usingProcessAudio = false, diskRingActive = false;
     uint64_t armedHwnd = 0;
     uint32_t armedPid = 0;
     std::wstring armedTitle = L"No window selected", armedExe, statusLine = L"Idle";

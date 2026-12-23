@@ -103,11 +103,12 @@ bool ClipRing::snapshotLastSeconds(int seconds, ClipSnapshot& out) const {
     }
     if (startIdx >= video_.size()) return false;
     const int64_t basePts = video_[startIdx].pts100ns;
+    const int64_t endPts = video_.back().pts100ns + std::max<int64_t>(video_.back().dur100ns, 10000LL);
     out = {}; out.codec = codec_; out.width = width_; out.height = height_; out.fps = fps_; out.bitrateBps = bitrateBps_;
     out.videoHeader = videoHeader_; out.aacConfig = aacConfig_;
     for (size_t i = startIdx; i < video_.size(); ++i) out.video.push_back(video_[i]);
-    for (const auto& ap : audio_) if (ap.pts100ns >= basePts - 250000LL) out.audio.push_back(ap);
-    for (const auto& mp : micAudio_) if (mp.pts100ns >= basePts - 250000LL) out.micAudio.push_back(mp);
+    for (const auto& ap : audio_) if (ap.pts100ns >= basePts - 250000LL && ap.pts100ns <= endPts + 250000LL) out.audio.push_back(ap);
+    for (const auto& mp : micAudio_) if (mp.pts100ns >= basePts - 250000LL && mp.pts100ns <= endPts + 250000LL) out.micAudio.push_back(mp);
     out.momentPeaks = extractMomentsFromPackets(out.video);
     return !out.video.empty();
 }

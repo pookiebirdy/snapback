@@ -132,6 +132,11 @@ bool DiskRing::snapshotLastSeconds(int seconds, ClipSnapshot& out) const {
     out.video.insert(out.video.end(), curV_.begin(), curV_.end());
     out.audio.insert(out.audio.end(), curA_.begin(), curA_.end());
     out.micAudio.insert(out.micAudio.end(), curM_.begin(), curM_.end());
+    if (!out.video.empty()) {
+        const int64_t b = out.video.front().pts100ns - 250000LL, e = out.video.back().pts100ns + std::max<int64_t>(out.video.back().dur100ns, 10000LL) + 250000LL;
+        auto trim = [&](std::vector<EncodedPacket>& v) { v.erase(std::remove_if(v.begin(), v.end(), [&](const EncodedPacket& p) { return p.pts100ns < b || p.pts100ns > e; }), v.end()); };
+        trim(out.audio); trim(out.micAudio);
+    }
     out.momentPeaks = extractMomentsFromPackets(out.video);
     return !out.video.empty();
 }
