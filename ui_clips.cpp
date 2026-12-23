@@ -61,8 +61,14 @@ void drawPlayerControls(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2
     }
     const bool multiAud = player.audioStreamCount() > 1;
     const wchar_t* modes[3] = {L"Mix", L"Game", L"Mic"};
-    if (pushBtn(338, 48.f, multiAud ? modes[player.audioMode() % 3] : L"1T", multiAud, multiAud)) {
-        const int nm = (player.audioMode() + 1) % 3; rt.playerAudioMode = nm; player.setAudioMode(nm);
+    if (multiAud) {
+        if (pushBtn(338, 54.f, modes[player.audioMode() % 3], false, true)) {
+            const int nm = (player.audioMode() + 1) % 3; rt.playerAudioMode = nm; player.setAudioMode(nm);
+        }
+    } else if (player.isOpen()) {
+        gfx.drawRoundedRect({bx, y + 4.f, bx + 34.f, y + h - 4.f}, 6.f, {1.f, 1.f, 1.f, 0.05f}, {1.f, 1.f, 1.f, 0.09f}, 0.8f);
+        gfx.drawText(L"1T", {bx, y + 4.f, bx + 34.f, y + h - 4.f}, 4, pal.textMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+        bx += 40.f;
     }
     if (!peaks.empty() && pushBtn(341, 46.f, L"Peak", false, dur > 0.5)) {
         const float curN = static_cast<float>(pos / std::max(0.1, dur)); float target = peaks.front();
@@ -88,8 +94,8 @@ void renderClipsView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_
         if (ID2D1Bitmap1* frame = player.tickAndGetBitmap(gfx.dc())) gfx.drawBitmapFit(frame, vidRc, 0.f);
         if (w.clicked(vidRc)) player.togglePlay();
         if (dblClick && w.hit(vidRc)) rt.playerFullscreen = false;
-        const D2D1_RECT_F dock{pane.right * 0.5f - 290.f, pane.bottom - 76.f, pane.right * 0.5f + 290.f, pane.bottom - 12.f};
-        gfx.drawGlassCard({dock.left - 14.f, dock.top - 8.f, dock.right + 14.f, dock.bottom + 8.f}, 12.f, pal, 0.25f);
+        const D2D1_RECT_F dock{pane.right * 0.5f - 310.f, pane.bottom - 74.f, pane.right * 0.5f + 310.f, pane.bottom - 14.f};
+        gfx.drawGlassCard({dock.left - 18.f, dock.top - 12.f, dock.right + 18.f, dock.bottom + 10.f}, 16.f, pal, 0.34f);
         drawPlayerControls(w, gfx, pal, dock, rt, lib, player, res, true);
         return;
     }

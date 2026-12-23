@@ -104,8 +104,8 @@ void GfxD2D::drawIcon(IconKind kind, D2D1_RECT_F box, Rgba col) {
             } break;
         case IconKind::ExitFullscreen:
             for (float sx : {-1.f, 1.f}) for (float sy : {-1.f, 1.f}) {
-                dc_->DrawLine({cx + sx * rx * 0.8f, cy + sy * ry * 0.2f}, {cx + sx * rx * 0.2f, cy + sy * ry * 0.2f}, brush_.Get(), sw);
-                dc_->DrawLine({cx + sx * rx * 0.2f, cy + sy * ry * 0.2f}, {cx + sx * rx * 0.2f, cy + sy * ry * 0.8f}, brush_.Get(), sw);
+                dc_->DrawLine({cx + sx * rx * 0.85f, cy + sy * ry * 0.34f}, {cx + sx * rx * 0.34f, cy + sy * ry * 0.34f}, brush_.Get(), sw);
+                dc_->DrawLine({cx + sx * rx * 0.34f, cy + sy * ry * 0.34f}, {cx + sx * rx * 0.34f, cy + sy * ry * 0.85f}, brush_.Get(), sw);
             } break;
         case IconKind::Mic:
             dc_->DrawRoundedRectangle(D2D1::RoundedRect({cx - rx * 0.34f, cy - ry * 0.85f, cx + rx * 0.34f, cy + ry * 0.15f}, rx * 0.34f, rx * 0.34f), brush_.Get(), sw);

@@ -115,30 +115,48 @@ bool UiWidgets::slider(int id, D2D1_RECT_F rc, const std::wstring& label, float&
 bool UiWidgets::timelineScrubber(int id, D2D1_RECT_F rc, double posSec, double durSec, float trimIn, float trimOut,
                                  const std::vector<float>& momentPeaks, double& outSeekSec) {
     const float w = std::max(1.f, rc.right - rc.left), cy = (rc.top + rc.bottom) * 0.5f;
-    const float prog = (durSec > 0.01) ? std::clamp(static_cast<float>(posSec / durSec), 0.f, 1.f) : 0.f;
-    gfx_->drawRoundedRect({rc.left, cy - 2.5f, rc.right, cy + 2.5f}, 2.5f, {0.05f, 0.055f, 0.075f, 0.96f}, pal_->borderOuter, 0.8f);
-    const float inX = rc.left + w * std::clamp(trimIn, 0.f, 1.f), outX = rc.left + w * std::clamp(trimOut, 0.f, 1.f);
-    gfx_->drawRoundedRect({inX, cy - 2.5f, std::max(inX + 2.f, outX), cy + 2.5f}, 2.f, theme::withAlpha(pal_->accent, 0.28f), {0, 0, 0, 0}, 0.f);
-    const float curX = rc.left + w * prog;
-    gfx_->drawRoundedRect({rc.left, cy - 2.5f, std::max(rc.left + 2.f, curX), cy + 2.5f}, 2.5f, pal_->accent, {0, 0, 0, 0}, 0.f);
-    // Amber GOP-entropy action-peak markers
-    gfx_->setColor(pal_->peakAmber);
-    for (float pk : momentPeaks) {
-        const float px = rc.left + w * std::clamp(pk, 0.f, 1.f);
-        gfx_->dc()->DrawLine({px, cy - 8.f}, {px, cy - 3.5f}, gfx_->brush(), 2.0f);
-    }
-    gfx_->drawRadialGlow({curX, cy}, 7.f, 7.f, pal_->accent, 0.58f);
-    gfx_->setColor({0.98f, 0.99f, 1.0f, 1.0f});
-    gfx_->dc()->FillEllipse(D2D1::Ellipse({curX, cy}, 5.0f, 5.0f), gfx_->brush());
-    gfx_->dc()->DrawLine({inX, cy - 8.f}, {inX, cy + 8.f}, gfx_->brush(), 1.8f);
-    gfx_->dc()->DrawLine({outX, cy - 8.f}, {outX, cy + 8.f}, gfx_->brush(), 1.8f);
-
-    const bool hov = (in_->openDropdownId == 0 && hit({rc.left - 4.f, rc.top, rc.right + 4.f, rc.bottom}));
+    const bool hov = (in_->openDropdownId == 0 && hit({rc.left - 6.f, rc.top - 4.f, rc.right + 6.f, rc.bottom + 4.f}));
     if (hov && in_->pressed) in_->activeId = id;
-    if (in_->activeId == id && in_->down && durSec > 0.01) {
-        outSeekSec = std::clamp((in_->mx - rc.left) / w, 0.f, 1.f) * durSec;
-        return true;
+    const bool dragging = (in_->activeId == id && in_->down);
+    const float hoverNorm = std::clamp((in_->mx - rc.left) / w, 0.f, 1.f);
+    const bool emitSeek = (durSec > 0.01) && ((hov && in_->pressed) || (in_->activeId == id && in_->released));
+    static float lastDragSent = -1.f;
+    bool dragSeek = false;
+    if (dragging && durSec > 0.01 && std::abs(hoverNorm - lastDragSent) > 0.04f) { dragSeek = true; lastDragSent = hoverNorm; }
+    if (emitSeek) lastDragSent = hoverNorm;
+
+    auto& a = anim(id, 0.f);
+    a.hover = theme::springStep(a.hover, (hov || dragging) ? 1.f : 0.f, 20.f, in_->dt, style_->smoothAnims);
+    const float trackHalf = 1.9f + 1.1f * a.hover;
+    const float prog = dragging ? hoverNorm : ((durSec > 0.01) ? std::clamp(static_cast<float>(posSec / durSec), 0.f, 1.f) : 0.f);
+    const float curX = rc.left + w * prog;
+    gfx_->drawRoundedRect({rc.left, cy - trackHalf, rc.right, cy + trackHalf}, trackHalf, {0.10f, 0.12f, 0.17f, 0.88f}, {1.f, 1.f, 1.f, 0.07f}, 0.6f);
+    if (hov && !dragging && durSec > 0.01) {
+        const float hx = rc.left + w * hoverNorm;
+        gfx_->drawRoundedRect({rc.left, cy - trackHalf, std::max(rc.left + 2.f, hx), cy + trackHalf}, trackHalf, {1.f, 1.f, 1.f, 0.16f}, {0, 0, 0, 0}, 0.f);
     }
+    const bool hasTrim = (trimIn > 0.005f || trimOut < 0.995f);
+    const float inX = rc.left + w * std::clamp(trimIn, 0.f, 1.f), outX = rc.left + w * std::clamp(trimOut, 0.f, 1.f);
+    if (hasTrim) gfx_->drawRoundedRect({inX, cy - trackHalf, std::max(inX + 2.f, outX), cy + trackHalf}, trackHalf, theme::withAlpha(pal_->accent, 0.34f), {0, 0, 0, 0}, 0.f);
+    gfx_->drawRoundedRect({rc.left, cy - trackHalf, std::max(rc.left + 2.f, curX), cy + trackHalf}, trackHalf, pal_->accent, {0, 0, 0, 0}, 0.f);
+    gfx_->setColor(pal_->peakAmber);
+    for (float pk : momentPeaks) { const float px = rc.left + w * std::clamp(pk, 0.f, 1.f); gfx_->dc()->DrawLine({px, cy - 8.f}, {px, cy - 4.f}, gfx_->brush(), 2.0f); }
+    const float knobR = 4.6f + 1.8f * a.hover;
+    if (a.hover > 0.05f) gfx_->drawRadialGlow({curX, cy}, 10.f + 4.f * a.hover, 10.f + 4.f * a.hover, pal_->accent, 0.55f * a.hover);
+    gfx_->setColor({0.98f, 0.99f, 1.0f, 1.0f});
+    gfx_->dc()->FillEllipse(D2D1::Ellipse({curX, cy}, knobR, knobR), gfx_->brush());
+    if (hasTrim) {
+        gfx_->setColor(theme::withAlpha(pal_->accent, 0.95f));
+        gfx_->drawRoundedRect({inX - 1.5f, cy - 7.5f, inX + 1.5f, cy + 7.5f}, 1.5f, pal_->accent, {1, 1, 1, 0.6f}, 0.6f);
+        gfx_->drawRoundedRect({outX - 1.5f, cy - 7.5f, outX + 1.5f, cy + 7.5f}, 1.5f, pal_->accent, {1, 1, 1, 0.6f}, 0.6f);
+    }
+    if ((hov || dragging) && durSec > 0.01) {
+        const float tx = std::clamp(rc.left + w * hoverNorm, rc.left + 22.f, rc.right - 22.f);
+        const D2D1_RECT_F tip{tx - 24.f, rc.top - 24.f, tx + 24.f, rc.top - 4.f};
+        gfx_->drawRoundedRect(tip, 6.f, {0.04f, 0.05f, 0.08f, 0.94f}, theme::withAlpha(pal_->accent, 0.45f), 0.9f);
+        gfx_->drawText(theme::fmtDuration(hoverNorm * durSec), tip, 4, pal_->textPrimary, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    if (emitSeek || dragSeek) { outSeekSec = hoverNorm * durSec; return true; }
     return false;
 }
 

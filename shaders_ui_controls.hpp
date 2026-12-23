@@ -36,17 +36,18 @@ inline constexpr const char* kUiSdfBodyHlsl = R"HLSL(
         return float4(saturate(acc * m + rim), m);
     }
 
-    float en = it.extra.z, pressScale = 1.0 - 0.018 * it.extra.w;
+    float en = it.extra.z, pressScale = 1.0 - 0.022 * it.extra.w;
     float2 halfS = sz * 0.5 * pressScale;
-    float d = sdRoundBox(p - c, halfS, min(halfS.y, 7.5));
-    float m = 1.0 - smoothstep(-0.55, 0.55, d);
+    float d = sdRoundBox(p - c, halfS, min(halfS.y, 9.0));
+    float m = 1.0 - smoothstep(-0.6, 0.6, d);
     float ny = (p.y - c.y) / max(1.0, halfS.y);
-    float3 glass = lerp(float3(0.088, 0.098, 0.128), float3(0.052, 0.060, 0.080), smoothstep(-0.9, 0.9, ny)) + float3(0.042, 0.050, 0.072) * hov;
-    float3 prim = lerp(acc * 0.62, acc * 0.42, smoothstep(-0.9, 0.9, ny)) + float3(0.08, 0.12, 0.18) * hov;
+    float3 glass = lerp(float3(0.095, 0.108, 0.145), float3(0.048, 0.056, 0.078), smoothstep(-1.0, 1.0, ny)) + float3(0.055, 0.068, 0.100) * hov;
+    float3 prim = lerp(acc * 0.78, acc * 0.44, smoothstep(-1.0, 1.0, ny)) + float3(0.10, 0.15, 0.22) * hov;
     float3 body = lerp(glass, prim, val) * (1.0 - 0.14 * it.extra.w);
-    float rim = exp(-pow(abs(d) / 0.50, 2.0)) * (0.22 + 0.28 * val + 0.36 * hov);
-    float3 rimCol = lerp(float3(0.76, 0.81, 0.90), lerp(acc, float3(0.95, 0.97, 1.0), 0.45), val);
-    return float4(saturate((body * m + rimCol * rim) * en), saturate(m * 0.94 + rim * 0.30) * en);
+    float topSheen = exp(-pow(abs(ny + 0.86) / 0.18, 2.0)) * (0.08 + 0.06 * val + 0.05 * hov);
+    float rim = exp(-pow(abs(d) / 0.55, 2.0)) * (0.20 + 0.26 * val + 0.42 * hov);
+    float3 rimCol = lerp(float3(0.80, 0.85, 0.96), lerp(acc, float3(0.96, 0.98, 1.0), 0.50), val);
+    return float4(saturate(((body + topSheen) * m + rimCol * rim) * en), saturate(m * 0.95 + rim * 0.34) * en);
 }
 )HLSL";
 

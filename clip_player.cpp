@@ -44,7 +44,11 @@ void ClipPlayer::close() {
     bmp_.Reset();
 }
 
-void ClipPlayer::togglePlay() { if (open_.load()) playing_.store(!playing_.load()); }
+void ClipPlayer::togglePlay() {
+    if (!open_.load()) return;
+    if (!playing_.load() && durSec_.load() > 0.2 && posSec_.load() >= durSec_.load() - 0.15) seekReqSec_.store(0.0);
+    playing_.store(!playing_.load());
+}
 void ClipPlayer::seek(double sec) { if (open_.load()) seekReqSec_.store(std::clamp(sec, 0.0, std::max(0.0, durSec_.load()))); }
 void ClipPlayer::setVolume(float vol) { volume_.store(std::clamp(vol, 0.0f, 1.0f)); }
 void ClipPlayer::setSpeed(float sp) { speed_.store(std::clamp(sp, 0.25f, 2.0f)); }
@@ -88,36 +92,47 @@ void ClipPlayer::playLoop(std::wstring filePath) {
     audCount_.store(activeAudCnt);
     Microsoft::WRL::ComPtr<IAudioClient> aCli; Microsoft::WRL::ComPtr<IAudioRenderClient> aRen; UINT32 bufFrames = 0;
     if (activeAudCnt > 0) detail::openWasapiRender(aCli, aRen, bufFrames);
-    auto clockAnchor = std::chrono::steady_clock::now(); double mediaAnchor = 0.0;
-    bool vidEof = false, audEof[2]{activeAudCnt < 1, activeAudCnt < 2};
-    std::vector<int16_t> q[2], mix;
+    auto clockAnchor = std::chrono::steady_clock::now(); double mediaAnchor = 0.0, seekTarget = -1.0;
+    bool vidEof = false, audEof[2]{activeAudCnt < 1, activeAudCnt < 2}, forceOneFrame = false;
+    std::vector<int16_t> q[2], mix; int seekSkipCount = 0;
     while (!stop_.load()) {
         if (const double req = seekReqSec_.exchange(-1.0); req >= 0.0) {
+            reader->Flush(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS));
             PROPVARIANT sp{}; InitPropVariantFromInt64(static_cast<LONGLONG>(req * 10000000.0), &sp);
             reader->SetCurrentPosition(GUID_NULL, sp); PropVariantClear(&sp);
             if (aCli) { aCli->Stop(); aCli->Reset(); aCli->Start(); }
             q[0].clear(); q[1].clear();
-            posSec_.store(req); mediaAnchor = req; clockAnchor = std::chrono::steady_clock::now(); vidEof = false; audEof[0] = activeAudCnt < 1; audEof[1] = activeAudCnt < 2;
+            posSec_.store(req); mediaAnchor = req; seekTarget = req; seekSkipCount = 0;
+            clockAnchor = std::chrono::steady_clock::now(); vidEof = false; audEof[0] = activeAudCnt < 1; audEof[1] = activeAudCnt < 2;
+            forceOneFrame = !playing_.load();
         }
-        if (!playing_.load()) { mediaAnchor = posSec_.load(); clockAnchor = std::chrono::steady_clock::now(); std::this_thread::sleep_for(std::chrono::milliseconds(16)); continue; }
+        if (!playing_.load() && !forceOneFrame) { mediaAnchor = posSec_.load(); clockAnchor = std::chrono::steady_clock::now(); std::this_thread::sleep_for(std::chrono::milliseconds(16)); continue; }
         DWORD strm = 0, fl = 0; LONGLONG ts = 0; Microsoft::WRL::ComPtr<IMFSample> samp;
         if (FAILED(reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_ANY_STREAM), 0, &strm, &fl, &ts, &samp))) break;
         const int aSlot = (strm == audIdx[0]) ? 0 : ((strm == audIdx[1]) ? 1 : -1);
         if (fl & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) {
             if (strm == vidIdx) vidEof = true; else if (aSlot >= 0) audEof[aSlot] = true; else break;
-            if (vidEof && audEof[0] && audEof[1]) { if (loop_.load()) seekReqSec_.store(0.0); else { playing_.store(false); seekReqSec_.store(0.0); } }
+            if (vidEof && (forceOneFrame || (audEof[0] && audEof[1]))) {
+                forceOneFrame = false; seekTarget = -1.0;
+                if (loop_.load() && playing_.load()) seekReqSec_.store(0.0); else playing_.store(false);
+            }
             continue;
         }
         if (!samp) continue;
         Microsoft::WRL::ComPtr<IMFMediaBuffer> buf; BYTE* p = nullptr; DWORD len = 0;
         if (FAILED(samp->ConvertToContiguousBuffer(&buf)) || FAILED(buf->Lock(&p, nullptr, &len))) continue;
+        const double ptsSec = ts / 10000000.0;
         if (strm == vidIdx) {
-            const double ptsSec = ts / 10000000.0;
-            const double waitS = (ptsSec - mediaAnchor) / std::max(0.25f, speed_.load()) - std::chrono::duration<double>(std::chrono::steady_clock::now() - clockAnchor).count();
-            if (waitS > 0.002 && waitS < 0.5) std::this_thread::sleep_for(std::chrono::duration<double>(waitS));
+            if (seekTarget >= 0.0) {
+                if (ptsSec < seekTarget - 0.04 && ++seekSkipCount < 240) { buf->Unlock(); continue; }
+                seekTarget = -1.0; mediaAnchor = ptsSec; clockAnchor = std::chrono::steady_clock::now(); forceOneFrame = false;
+            } else {
+                const double waitS = (ptsSec - mediaAnchor) / std::max(0.25f, speed_.load()) - std::chrono::duration<double>(std::chrono::steady_clock::now() - clockAnchor).count();
+                if (waitS > 0.002 && waitS < 0.5) std::this_thread::sleep_for(std::chrono::duration<double>(waitS));
+            }
             if (w > 0 && h > 0 && len >= w * h * 4) { std::lock_guard<std::mutex> lk(frameMtx_); frameW_ = w; frameH_ = h; frameRgba_.assign(p, p + w * h * 4); frameDirty_ = true; }
             posSec_.store(ptsSec);
-        } else if (aSlot >= 0 && aRen && std::abs(speed_.load() - 1.0f) < 0.1f && len >= 4) {
+        } else if (seekTarget < 0.0 && playing_.load() && aSlot >= 0 && aRen && std::abs(speed_.load() - 1.0f) < 0.1f && len >= 4) {
             const int mode = (activeAudCnt == 2) ? audioMode_.load() : 1;
             const int16_t* s16 = reinterpret_cast<const int16_t*>(p); const size_t nS = len / 2;
             if (activeAudCnt == 1 || mode != 0) {
