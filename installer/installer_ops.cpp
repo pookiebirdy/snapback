@@ -128,6 +128,22 @@ bool installSnapback(const InstallOptions& opt, std::wstring& outExePath, std::w
     return true;
 }
 
+bool extractPortable(const std::wstring& targetDir, std::wstring& outExePath, std::wstring& outErr) {
+    const std::filesystem::path dir(targetDir.empty() ? L"C:\\Snapback" : targetDir);
+    std::error_code ec; std::filesystem::create_directories(dir, ec);
+    HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(201), RT_RCDATA);
+    HGLOBAL loaded = res ? LoadResource(nullptr, res) : nullptr;
+    const void* ptr = loaded ? LockResource(loaded) : nullptr;
+    const DWORD sz = res ? SizeofResource(nullptr, res) : 0;
+    if (!ptr || sz == 0) { outErr = L"Embedded payload missing."; return false; }
+    outExePath = (dir / L"Snapback.exe").wstring();
+    std::ofstream os(outExePath, std::ios::binary | std::ios::trunc);
+    if (!os) { outErr = L"Cannot write Snapback.exe."; return false; }
+    os.write(static_cast<const char*>(ptr), sz);
+    if (!os.good()) { outErr = L"Disk write failed."; return false; }
+    return true;
+}
+
 bool uninstallSnapback(std::wstring& outErr) {
     HKEY rk = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, paths::kRunRegSubKey, 0, KEY_SET_VALUE, &rk) == ERROR_SUCCESS) { RegDeleteValueW(rk, paths::kRunRegValue); RegCloseKey(rk); }

@@ -82,13 +82,19 @@ void drawInstallerFrame(HWND hwnd, SceneBg& bg, GfxD2D& gfx, UiWidgets& w, const
         gfx.drawRoundedRect({x, y + 34.f, x + std::max(8.f, cw * prog), y + 42.f}, 4.f, pal.accent, {0, 0, 0, 0}, 0.f);
     }
 
-    const D2D1_RECT_F btnRc{x, card.bottom - 54.f, x + cw, card.bottom - 16.f};
-    if (phase == 0 && w.button(20, btnRc, L"Install", true, true)) {
-        phase = 1; prog = 0.35f; status = L"Installing Snapback...";
-        std::wstring err;
+    const float bw = cw * 0.62f;
+    const D2D1_RECT_F instRc{x, card.bottom - 54.f, x + bw, card.bottom - 16.f};
+    const D2D1_RECT_F portRc{x + bw + 8.f, card.bottom - 54.f, x + cw, card.bottom - 16.f};
+    const D2D1_RECT_F fullRc{x, card.bottom - 54.f, x + cw, card.bottom - 16.f};
+    if (phase == 0 && w.button(20, instRc, L"Install", true, true)) {
+        phase = 1; prog = 0.35f; status = L"Installing Snapback..."; std::wstring err;
         if (installSnapback({dir, optStart, optDesk}, installedExe, err)) { phase = 2; prog = 1.0f; status = L"Installed to " + dir; }
         else { phase = 0; prog = 0.0f; status = err; }
-    } else if (phase == 2 && w.button(21, btnRc, L"Launch Snapback", true, true)) {
+    } else if (phase == 0 && w.button(22, portRc, L"Run Portable", false, true)) {
+        std::wstring err;
+        if (extractPortable(dir, installedExe, err)) { launchSnapback(installedExe); run = false; }
+        else status = err;
+    } else if (phase == 2 && w.button(21, fullRc, L"Launch Snapback", true, true)) {
         launchSnapback(installedExe); run = false;
     }
     if (phase == 0 && !status.empty()) gfx.drawText(status, {x, card.bottom - 74.f, x + cw, card.bottom - 56.f}, 4, pal.statusWarn);

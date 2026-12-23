@@ -26,7 +26,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item build/Release/SnapbackSetup.exe dist/
-          Copy-Item build/Release/Snapback.exe dist/
           Copy-Item README.md, LICENSE dist/
           Compress-Archive -Path dist/* -DestinationPath Snapback-win-x64.zip -Force
 
