@@ -1,5 +1,6 @@
-// window_enum.cpp — C++20, Windows 10/11 x64. Cloaked-window filter, game heuristic, keyboard+mouse keybind poll.
+// window_enum.cpp — C++20, Windows 10/11 x64. Cloaked filter, catalog recognition, auto-game pick, hotkey poll.
 #include "window_enum.hpp"
+#include "game_catalog.hpp"
 
 #include <dwmapi.h>
 #include <algorithm>
@@ -42,21 +43,27 @@ BOOL CALLBACK enumProc(HWND hwnd, LPARAM lp) {
 
     std::wstring title(static_cast<size_t>(tlen) + 1, L'\0');
     GetWindowTextW(hwnd, title.data(), tlen + 1); title.resize(static_cast<size_t>(tlen));
-    std::wstring exeName = L"unknown.exe";
+    std::wstring exeName = L"unknown.exe", exePath;
     if (HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
         wchar_t path[MAX_PATH * 2]{}; DWORD sz = MAX_PATH * 2;
-        if (QueryFullProcessImageNameW(hp, 0, path, &sz)) exeName = std::filesystem::path(path).filename().wstring();
+        if (QueryFullProcessImageNameW(hp, 0, path, &sz)) {
+            exePath = path;
+            exeName = std::filesystem::path(path).filename().wstring();
+        }
         CloseHandle(hp);
     }
     const std::wstring exeLow = lowerStr(exeName);
     if (isShellExe(exeLow)) return TRUE;
+
+    const auto info = catalog::lookup(exeName, title);
     const uint64_t hv = reinterpret_cast<uint64_t>(hwnd);
     const bool pin = containsStr(*ctx->pinned, exeName);
     const bool sel = (std::find(ctx->selected->begin(), ctx->selected->end(), hv) != ctx->selected->end()) || pin;
-    const bool likely = (w >= 1024 && h >= 640 && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_POPUP) != 0) ||
-                        exeLow.find(L"game") != std::wstring::npos || exeLow.find(L"shipping") != std::wstring::npos ||
-                        exeLow == L"cs2.exe" || exeLow == L"valorant-win64-shipping.exe" || exeLow == L"minecraft.windows.exe";
-    ctx->out.push_back({hv, pid, w, h, title, exeName, sel, pin, hwnd == ctx->fgHwnd, likely});
+    const bool popupFs = (w >= 1024 && h >= 640 && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_POPUP) != 0);
+    const bool likely = (info.category == AppCategory::Game || info.category == AppCategory::Emulator) ||
+                        (info.category == AppCategory::Other && popupFs);
+    ctx->out.push_back({hv, pid, w, h, title, exeName, exePath, info.displayName,
+                        sel, pin, hwnd == ctx->fgHwnd, likely, info.category, info.brandRgb});
     return TRUE;
 }
 
@@ -72,6 +79,13 @@ std::wstring vkName(uint32_t vk) {
     return L"Key " + std::to_wstring(vk);
 }
 
+int catRank(AppCategory c) {
+    if (c == AppCategory::Game) return 0;
+    if (c == AppCategory::Emulator) return 1;
+    if (c == AppCategory::App) return 2;
+    return 3;
+}
+
 } // namespace
 
 std::vector<WindowEntry> enumerateWindows(const std::vector<std::wstring>& pinnedExes, const std::vector<uint64_t>& selectedHwnds) {
@@ -79,20 +93,24 @@ std::vector<WindowEntry> enumerateWindows(const std::vector<std::wstring>& pinne
     EnumWindows(enumProc, reinterpret_cast<LPARAM>(&ctx));
     std::sort(ctx.out.begin(), ctx.out.end(), [](const WindowEntry& a, const WindowEntry& b) {
         if (a.selected != b.selected) return a.selected > b.selected;
-        if (a.foreground != b.foreground) return a.foreground > b.foreground;
         if (a.likelyGame != b.likelyGame) return a.likelyGame > b.likelyGame;
-        return a.title < b.title;
+        if (catRank(a.category) != catRank(b.category)) return catRank(a.category) < catRank(b.category);
+        if (a.foreground != b.foreground) return a.foreground > b.foreground;
+        return a.displayName < b.displayName;
     });
     return ctx.out;
 }
 
-bool pickTargetWindow(const std::vector<WindowEntry>& entries, bool onlySelected, bool onlyFocused, WindowEntry& outTarget) {
+bool pickTargetWindow(const std::vector<WindowEntry>& entries, bool onlySelected,
+                      bool onlyFocused, WindowEntry& outTarget, bool autoDetectGame) {
     const WindowEntry* fallback = nullptr;
     for (const auto& e : entries) {
-        if (onlySelected && !e.selected) continue;
+        const bool isAutoGame = autoDetectGame && (e.category == AppCategory::Game || e.category == AppCategory::Emulator);
+        if (onlySelected && !e.selected && !isAutoGame) continue;
         if (onlyFocused && !e.foreground) continue;
+        if (e.selected && e.foreground) { outTarget = e; return true; }
         if (e.foreground) { outTarget = e; return true; }
-        if (!fallback) fallback = &e;
+        if (!fallback || (e.selected && !fallback->selected)) fallback = &e;
     }
     if (fallback) { outTarget = *fallback; return true; }
     return false;

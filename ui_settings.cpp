@@ -115,9 +115,11 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_
     if (w.button(526, mv({rx, ry, rx + rw * 0.48f, ry + 30.f}, r4x, r4y), L"Browse...", false)) res.browseFolderClicked = true;
     if (w.button(527, mv({rx + rw * 0.52f, ry, rx + rw, ry + 30.f}, r4x, r4y), L"Open Folder", false)) res.openFolderClicked = true;
     ry += 38.f;
-    if (w.toggle(528, mv({rx, ry, rx + rw, ry + 28.f}, r4x, r4y), L"Organize by Game & Date", L"", cfg.clip.organizeByGame)) {
+    if (w.toggle(528, mv({rx, ry, rx + rw, ry + 26.f}, r4x, r4y), L"Organize by Game & Date", L"", cfg.clip.organizeByGame)) {
         cfg.clip.organizeByDate = cfg.clip.organizeByGame; res.settingsDirty = true;
     }
+    ry += 29.f;
+    if (w.toggle(530, mv({rx, ry, rx + rw, ry + 26.f}, r4x, r4y), L"Open Clips in Fullscreen", L"", cfg.clip.openClipsFullscreen)) res.settingsDirty = true;
 }
 
 } // namespace snapback

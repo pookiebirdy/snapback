@@ -1,6 +1,7 @@
 // tests_main.cpp — C++20, Windows 10/11 x64. CTest suite for DiskRing, RAM ring, moments, mux, trim, export, settings.
 #include "clip_ring.hpp"
 #include "disk_ring.hpp"
+#include "game_catalog.hpp"
 #include "mf_encode.hpp"
 #include "mf_mux.hpp"
 #include "mf_trim.hpp"
@@ -109,18 +110,45 @@ bool testEncodeMuxTrimShareAndStems() {
     const auto peaks = mux::loadMomentSidecar(mp4);
     const int stems = trim::exportAudioStemsWav(mp4);
     const bool trimOk = trim::trimMp4Clip(mp4, trimmed, 0.2, 1.4) && std::filesystem::exists(trimmed, ec);
-    const bool shareOk = trim::exportTargetSizeMp4(mp4, share10, 9.2) && std::filesystem::file_size(share10, ec) <= static_cast<uint64_t>(10ULL << 20);
+    const bool shareOk = trim::exportTargetSizeMp4(mp4, share10, 9.2, 0.2, 1.5) && std::filesystem::file_size(share10, ec) <= static_cast<uint64_t>(10ULL << 20);
     const bool stemsOk = (stems == 2);
     std::printf("INFO: sidecar=%zu stems=%d trim=%d share10=%d\n", peaks.size(), stems, trimOk ? 1 : 0, shareOk ? 1 : 0);
     std::filesystem::remove_all(tmpDir, ec);
     return peaks.size() == 2 && stemsOk && trimOk && shareOk;
 }
 
+bool testCatalogAndAutoGameDetect() {
+    using namespace snapback;
+    if (catalog::entryCount() < 250) return false;
+    const auto fn = catalog::lookup(L"FortniteClient-Win64-Shipping.exe");
+    const auto st = catalog::lookup(L"STRAFTAT.exe");
+    const auto rp = catalog::lookup(L"REPO.exe");
+    const auto au = catalog::lookup(L"Among Us.exe");
+    const auto mc = catalog::lookup(L"javaw.exe", L"Minecraft 1.21.4 - Fabric");
+    const auto dc = catalog::lookup(L"Discord.exe");
+    const auto em = catalog::lookup(L"Dolphin.exe");
+    if (fn.displayName != L"Fortnite" || fn.category != AppCategory::Game) return false;
+    if (st.displayName != L"STRAFTAT" || st.category != AppCategory::Game) return false;
+    if (rp.displayName != L"R.E.P.O." || rp.category != AppCategory::Game) return false;
+    if (au.displayName != L"Among Us" || au.category != AppCategory::Game) return false;
+    if (mc.displayName != L"Minecraft" || mc.category != AppCategory::Game) return false;
+    if (dc.displayName != L"Discord" || dc.category != AppCategory::App) return false;
+    if (em.displayName != L"Dolphin" || em.category != AppCategory::Emulator) return false;
+
+    std::vector<WindowEntry> deskOnly = {
+        {1ULL, 100u, 1920, 1080, L"Browser", L"chrome.exe", L"", L"Google Chrome", false, false, true, false, AppCategory::App, 0x4285F4}
+    };
+    WindowEntry picked{};
+    if (winenum::pickTargetWindow(deskOnly, true, false, picked, true)) return false;
+    deskOnly.push_back({2ULL, 200u, 1920, 1080, L"STRAFTAT", L"straftat.exe", L"", L"STRAFTAT", false, false, false, true, AppCategory::Game, 0xF59E0B});
+    return winenum::pickTargetWindow(deskOnly, true, false, picked, true) && picked.hwndValue == 2ULL;
+}
+
 bool testWindowGatingHotkeyAndSettings() {
     using namespace snapback;
     std::vector<WindowEntry> list = {
-        {1ULL, 100u, 1920, 1080, L"Desktop", L"notepad.exe", false, false, true, false},
-        {2ULL, 200u, 1920, 1080, L"CS2", L"cs2.exe", true, true, false, true}
+        {1ULL, 100u, 1920, 1080, L"Desktop", L"notepad.exe", L"", L"notepad", false, false, true, false, AppCategory::Other, 0},
+        {2ULL, 200u, 1920, 1080, L"CS2", L"cs2.exe", L"", L"Counter-Strike 2", true, true, false, true, AppCategory::Game, 0xF97316}
     };
     WindowEntry picked{};
     if (!winenum::pickTargetWindow(list, true, false, picked) || picked.hwndValue != 2ULL) return false;
@@ -130,10 +158,10 @@ bool testWindowGatingHotkeyAndSettings() {
     if (const std::wstring cfgPath = settings::settingsPath(); !cfgPath.empty()) {
         std::error_code ec; const bool had = std::filesystem::exists(cfgPath, ec);
         AppSettings orig{}; if (had) settings::load(orig);
-        AppSettings s{}; s.clip.durationSec = 300; s.clip.useDiskRing = true; s.clip.hotkey = {MOD_ALT, 'K'};
+        AppSettings s{}; s.clip.durationSec = 300; s.clip.useDiskRing = true; s.clip.autoDetectGame = true; s.clip.openClipsFullscreen = true; s.clip.hotkey = {MOD_ALT, 'K'};
         settings::save(s); AppSettings s2{}; settings::load(s2);
         if (had) settings::save(orig); else std::filesystem::remove(cfgPath, ec);
-        return s2.clip.durationSec == 300 && s2.clip.useDiskRing && s2.clip.hotkey.vk == 'K';
+        return s2.clip.durationSec == 300 && s2.clip.useDiskRing && s2.clip.autoDetectGame && s2.clip.openClipsFullscreen && s2.clip.hotkey.vk == 'K';
     }
     return false;
 }
@@ -146,6 +174,7 @@ int main() {
     allOk &= check(testRamRingAndMoments(), "ClipRing GOP alignment & action-peak extraction");
     allOk &= check(testDiskRingSegmentLifecycle(), "DiskRing 20-min segment write, snapshot, low RAM, cleanup");
     allOk &= check(testEncodeMuxTrimShareAndStems(), "MF codec encode, dual-track mux, .moments, trim, 10 MB export, WAV stems");
+    allOk &= check(testCatalogAndAutoGameDetect(), "Game/App catalog (300+ titles) & auto-game detection");
     allOk &= check(testWindowGatingHotkeyAndSettings(), "Window gating, Mouse4 hotkey, Settings JSON roundtrip");
     allOk &= check((snapback::startup::isRunOnStartupEnabled(), true), "Startup registry query non-crashing");
     MFShutdown(); CoUninitialize(); return allOk ? 0 : 1; }

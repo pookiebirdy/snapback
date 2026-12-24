@@ -50,9 +50,9 @@ void ClipEngine::workerMain() {
         WindowEntry target{}; bool hasTarget = false;
         if (forceWinRefresh_.exchange(false) || nowMs - lastPoll >= 500ULL) {
             lastPoll = nowMs; auto wins = winenum::enumerateWindows(cfg.clip.pinnedExes, selHwnds);
-            hasTarget = winenum::pickTargetWindow(wins, cfg.clip.onlySelectedWindows, cfg.clip.onlyWhenFocused, target);
+            hasTarget = winenum::pickTargetWindow(wins, cfg.clip.onlySelectedWindows, cfg.clip.onlyWhenFocused, target, cfg.clip.autoDetectGame);
             std::lock_guard<std::mutex> sl(stateMtx_); windows_ = std::move(wins);
-        } else { std::lock_guard<std::mutex> sl(stateMtx_); hasTarget = winenum::pickTargetWindow(windows_, cfg.clip.onlySelectedWindows, cfg.clip.onlyWhenFocused, target); }
+        } else { std::lock_guard<std::mutex> sl(stateMtx_); hasTarget = winenum::pickTargetWindow(windows_, cfg.clip.onlySelectedWindows, cfg.clip.onlyWhenFocused, target, cfg.clip.autoDetectGame); }
         if (!hasTarget) {
             if (activeHwnd != 0 || dev) {
                 wgc.stop(); aud.stop(); vEnc.shutdown(); aEnc.shutdown(); mEnc.shutdown(); nv12.shutdown();
@@ -85,7 +85,7 @@ void ClipEngine::workerMain() {
             {
                 std::lock_guard<std::mutex> sl(stateMtx_);
                 telemetry_.armed = true; telemetry_.capturing = false; telemetry_.pausedOccluded = true; telemetry_.diskRingActive = activeDisk;
-                telemetry_.armedHwnd = target.hwndValue; telemetry_.armedPid = target.pid; telemetry_.armedTitle = target.title; telemetry_.armedExe = target.exeName; telemetry_.processWsMb = wsMb;
+                telemetry_.armedHwnd = target.hwndValue; telemetry_.armedPid = target.pid; telemetry_.armedTitle = target.title; telemetry_.armedExe = target.exeName; telemetry_.armedDisplay = target.displayName; telemetry_.processWsMb = wsMb;
                 telemetry_.bufferedSec = activeDisk ? diskRing_.bufferedSeconds() : ramRing_.bufferedSeconds();
                 telemetry_.ringMegabytes = (activeDisk ? diskRing_.ramBytes() : ramRing_.totalBytes()) / 1048576.0;
                 telemetry_.statusLine = L"Paused · window covered";
@@ -147,11 +147,11 @@ void ClipEngine::workerMain() {
             std::lock_guard<std::mutex> sl(stateMtx_);
             telemetry_.armed = true; telemetry_.capturing = hasFrame; telemetry_.pausedOccluded = false; telemetry_.diskRingActive = activeDisk;
             telemetry_.armedHwnd = target.hwndValue; telemetry_.armedPid = target.pid; telemetry_.codecLabel = vEnc.codecLabel();
-            telemetry_.armedTitle = target.title; telemetry_.armedExe = target.exeName; telemetry_.processWsMb = wsMb;
+            telemetry_.armedTitle = target.title; telemetry_.armedExe = target.exeName; telemetry_.armedDisplay = target.displayName.empty() ? target.exeName : target.displayName; telemetry_.processWsMb = wsMb;
             telemetry_.usingProcessAudio = aud.usingProcessLoopback(); telemetry_.encodeW = encW; telemetry_.encodeH = encH;
             telemetry_.bufferedSec = activeDisk ? diskRing_.bufferedSeconds() : ramRing_.bufferedSeconds();
             telemetry_.ringMegabytes = (activeDisk ? diskRing_.ramBytes() : ramRing_.totalBytes()) / 1048576.0;
-            telemetry_.statusLine = L"Armed · " + target.exeName + L" · " + vEnc.codecLabel();
+            telemetry_.statusLine = L"Armed · " + telemetry_.armedDisplay + L" · " + vEnc.codecLabel();
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1000 / fps));
     }

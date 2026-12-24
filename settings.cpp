@@ -81,7 +81,8 @@ bool load(AppSettings& cfg) {
     rI(j, "res", cfg.clip.resPreset); rI(j, "mbps", cfg.clip.bitrateMbps); rI(j, "codec", cfg.clip.codecPref);
     rI(j, "qual", cfg.clip.qualityPreset); rB(j, "disk_ring", cfg.clip.useDiskRing); rB(j, "idle_skip", cfg.clip.adaptiveIdleSkip);
     rU(j, "hk_mods", cfg.clip.hotkey.mods); rU(j, "hk_vk", cfg.clip.hotkey.vk);
-    rB(j, "sel_only", cfg.clip.onlySelectedWindows); rB(j, "focused", cfg.clip.onlyWhenFocused);
+    rB(j, "sel_only", cfg.clip.onlySelectedWindows); rB(j, "auto_game", cfg.clip.autoDetectGame);
+    rB(j, "focused", cfg.clip.onlyWhenFocused); rB(j, "open_fs", cfg.clip.openClipsFullscreen);
     rB(j, "cursor", cfg.clip.captureCursor); rB(j, "noborder", cfg.clip.hideCaptureBorder);
     rB(j, "by_game", cfg.clip.organizeByGame); rB(j, "by_date", cfg.clip.organizeByDate);
     rI(j, "cap_gb", cfg.clip.maxStorageGb); rS(j, "folder", cfg.clip.outputFolder);
@@ -110,7 +111,8 @@ bool save(const AppSettings& cfg) {
        << ", \"res\": " << cfg.clip.resPreset << ", \"mbps\": " << cfg.clip.bitrateMbps << ", \"codec\": " << cfg.clip.codecPref
        << ", \"qual\": " << cfg.clip.qualityPreset << ", \"disk_ring\": " << b(cfg.clip.useDiskRing) << ", \"idle_skip\": " << b(cfg.clip.adaptiveIdleSkip)
        << ", \"hk_mods\": " << cfg.clip.hotkey.mods << ", \"hk_vk\": " << cfg.clip.hotkey.vk << ",\n"
-       << "  \"sel_only\": " << b(cfg.clip.onlySelectedWindows) << ", \"focused\": " << b(cfg.clip.onlyWhenFocused)
+       << "  \"sel_only\": " << b(cfg.clip.onlySelectedWindows) << ", \"auto_game\": " << b(cfg.clip.autoDetectGame)
+       << ", \"focused\": " << b(cfg.clip.onlyWhenFocused) << ", \"open_fs\": " << b(cfg.clip.openClipsFullscreen)
        << ", \"cursor\": " << b(cfg.clip.captureCursor) << ", \"noborder\": " << b(cfg.clip.hideCaptureBorder)
        << ", \"by_game\": " << b(cfg.clip.organizeByGame) << ", \"by_date\": " << b(cfg.clip.organizeByDate) << ", \"cap_gb\": " << cfg.clip.maxStorageGb << ",\n"
        << "  \"folder\": \"" << esc(toUtf8(cfg.clip.outputFolder)) << "\", \"pins\": \"" << esc(toUtf8(pins)) << "\",\n"

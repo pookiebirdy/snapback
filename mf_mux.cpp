@@ -1,5 +1,6 @@
 // mf_mux.cpp — C++20, Windows 10/11 x64. H.264/HEVC/AV1 + dual AAC MP4 muxer and .moments sidecar IO.
 #include "mf_mux.hpp"
+#include "game_catalog.hpp"
 #include "paths.hpp"
 #include "theme.hpp"
 
@@ -40,8 +41,8 @@ GUID subtypeFor(VideoCodec c) {
 std::wstring buildClipFilePath(const ClipConfig& cfg, const std::wstring& gameExe, int durationSec) {
     namespace fs = std::filesystem;
     fs::path root = cfg.outputFolder.empty() ? fs::path(paths::defaultClipsRoot()) : fs::path(cfg.outputFolder);
-    fs::path stemName = fs::path(gameExe).stem();
-    const std::wstring cleanGame = theme::sanitizeFolderName(stemName.empty() ? L"Game" : theme::shortGameLabel(stemName.wstring()));
+    const auto cat = catalog::lookup(gameExe);
+    const std::wstring cleanGame = theme::sanitizeFolderName(cat.displayName.empty() ? L"Game" : cat.displayName);
     std::time_t now = std::time(nullptr); std::tm tmLocal{}; localtime_s(&tmLocal, &now);
     wchar_t dateBuf[32]{}, timeBuf[32]{}; wcsftime(dateBuf, 32, L"%Y-%m-%d", &tmLocal); wcsftime(timeBuf, 32, L"%H-%M-%S", &tmLocal);
     fs::path dir = root;

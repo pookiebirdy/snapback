@@ -20,9 +20,11 @@ public:
     void close();
     void togglePlay();
     void seek(double sec);
+    void stepBy(double deltaSec);
     void setVolume(float vol);
     void setSpeed(float speed);
     void setLoop(bool loop);
+    void setPreviewRange(double inSec, double outSec);
     void setAudioMode(int mode) { audioMode_.store(mode); }
 
     ID2D1Bitmap1* tickAndGetBitmap(ID2D1DeviceContext* dc);
@@ -46,6 +48,7 @@ private:
     std::atomic<bool> stop_{false}, open_{false}, playing_{false}, loop_{true};
     std::atomic<int> audCount_{0}, audioMode_{0};
     std::atomic<double> posSec_{0.0}, durSec_{0.0}, seekReqSec_{-1.0};
+    std::atomic<double> rangeInSec_{0.0}, rangeOutSec_{0.0};
     std::atomic<float> volume_{0.85f}, speed_{1.0f};
 
     std::mutex frameMtx_;

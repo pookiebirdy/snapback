@@ -33,6 +33,7 @@ bool ClipPlayer::open(const std::wstring& filePath) {
     if (filePath.empty()) return false;
     currentPath_ = filePath; stop_.store(false); open_.store(true); playing_.store(true);
     posSec_.store(0.0); durSec_.store(0.0); seekReqSec_.store(-1.0); audCount_.store(0);
+    rangeInSec_.store(0.0); rangeOutSec_.store(0.0);
     worker_ = std::thread(&ClipPlayer::playLoop, this, filePath);
     return true;
 }
@@ -46,13 +47,20 @@ void ClipPlayer::close() {
 
 void ClipPlayer::togglePlay() {
     if (!open_.load()) return;
-    if (!playing_.load() && durSec_.load() > 0.2 && posSec_.load() >= durSec_.load() - 0.15) seekReqSec_.store(0.0);
+    const double rIn = rangeInSec_.load(), rOut = rangeOutSec_.load();
+    const double endLim = (rOut > rIn + 0.25) ? rOut : durSec_.load();
+    if (!playing_.load() && endLim > 0.2 && (posSec_.load() >= endLim - 0.12 || posSec_.load() < rIn - 0.1)) seekReqSec_.store(rIn);
     playing_.store(!playing_.load());
 }
 void ClipPlayer::seek(double sec) { if (open_.load()) seekReqSec_.store(std::clamp(sec, 0.0, std::max(0.0, durSec_.load()))); }
+void ClipPlayer::stepBy(double deltaSec) { if (open_.load()) seek(posSec_.load() + deltaSec); }
 void ClipPlayer::setVolume(float vol) { volume_.store(std::clamp(vol, 0.0f, 1.0f)); }
 void ClipPlayer::setSpeed(float sp) { speed_.store(std::clamp(sp, 0.25f, 2.0f)); }
 void ClipPlayer::setLoop(bool lp) { loop_.store(lp); }
+void ClipPlayer::setPreviewRange(double inSec, double outSec) {
+    rangeInSec_.store(std::max(0.0, inSec));
+    rangeOutSec_.store(std::max(0.0, outSec));
+}
 
 ID2D1Bitmap1* ClipPlayer::tickAndGetBitmap(ID2D1DeviceContext* dc) {
     if (!dc) return nullptr;
@@ -132,6 +140,10 @@ void ClipPlayer::playLoop(std::wstring filePath) {
             }
             if (w > 0 && h > 0 && len >= w * h * 4) { std::lock_guard<std::mutex> lk(frameMtx_); frameW_ = w; frameH_ = h; frameRgba_.assign(p, p + w * h * 4); frameDirty_ = true; }
             posSec_.store(ptsSec);
+            const double rIn = rangeInSec_.load(), rOut = rangeOutSec_.load();
+            if (playing_.load() && seekTarget < 0.0 && rOut > rIn + 0.25 && ptsSec >= rOut - 0.02) {
+                if (loop_.load()) seekReqSec_.store(rIn); else playing_.store(false);
+            }
         } else if (seekTarget < 0.0 && playing_.load() && aSlot >= 0 && aRen && std::abs(speed_.load() - 1.0f) < 0.1f && len >= 4) {
             const int mode = (activeAudCnt == 2) ? audioMode_.load() : 1;
             const int16_t* s16 = reinterpret_cast<const int16_t*>(p); const size_t nS = len / 2;

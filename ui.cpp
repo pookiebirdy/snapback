@@ -21,7 +21,7 @@ void drawHeader(GfxD2D& gfx, UiWidgets& w, const theme::Palette& pal, AppRuntime
     const Rgba logoAcc = rt.engine.capturing ? pal.statusOk : pal.accent;
     gfx.drawSnapbackLogo({28.f, 27.f}, 9.5f, logoAcc);
     gfx.drawText(L"Snapback", {44.f, 12.f, 128.f, 42.f}, 1, pal.textPrimary);
-    const std::wstring exeShort = rt.engine.armed ? theme::shortGameLabel(rt.engine.armedExe) : L"Idle";
+    const std::wstring exeShort = rt.engine.armed ? (rt.engine.armedDisplay.empty() ? theme::shortGameLabel(rt.engine.armedExe) : rt.engine.armedDisplay) : L"Idle";
     gfx.drawText(exeShort, {126.f, 12.f, tabsRc.left - 12.f, 42.f}, 3, rt.engine.capturing ? pal.statusOk : pal.textMuted);
 
     int tabIdx = static_cast<int>(rt.activeTab);
@@ -48,10 +48,10 @@ bool UiController::init(SceneBg& bg) {
 }
 
 void UiController::onResize(ClipLibrary& lib, ClipPlayer& player) {
-    lib.clearThumbs(); player.resetBitmap(); gfx_.releaseTarget();
+    icons_.clear(); lib.clearThumbs(); player.resetBitmap(); gfx_.releaseTarget();
 }
 
-void UiController::shutdown() { gfx_.shutdown(); }
+void UiController::shutdown() { icons_.clear(); gfx_.shutdown(); }
 
 FrameResult UiController::render(SceneBg& bg, AppSettings& cfg, AppRuntime& rt, UiInput& inp,
                                  bool dblClick, ClipEngine& engine, ClipLibrary& lib, ClipPlayer& player,
@@ -73,6 +73,7 @@ FrameResult UiController::render(SceneBg& bg, AppSettings& cfg, AppRuntime& rt, 
     const D2D1::Matrix3x2F xform = D2D1::Matrix3x2F::Scale(sc, sc, D2D1::Point2F(w * 0.5f, h * 0.5f));
     gfx_.dc()->SetTransform(xform);
     widgets_.beginFrame(&bg, &gfx_, &pal, &cfg.style, &inp);
+    icons_.beginFrame();
 
     if (rt.playerFullscreen) {
         renderClipsView(widgets_, gfx_, pal, {0.f, 0.f, w, h}, cfg, rt, dblClick, lib, player, res);
@@ -82,7 +83,7 @@ FrameResult UiController::render(SceneBg& bg, AppSettings& cfg, AppRuntime& rt, 
         rt.selectedWinDrop = inp.openDropdownId;
         const D2D1_RECT_F pane{26.f, 56.f, w - 26.f, h - 22.f};
         const auto wins = engine.windowsSnapshot();
-        if (rt.activeTab == AppTab::Clip) renderClipView(widgets_, gfx_, pal, pane, cfg, rt, engine, wins, res);
+        if (rt.activeTab == AppTab::Clip) renderClipView(widgets_, gfx_, icons_, pal, pane, cfg, rt, engine, wins, res);
         else if (rt.activeTab == AppTab::Clips) renderClipsView(widgets_, gfx_, pal, pane, cfg, rt, dblClick, lib, player, res);
         else renderSetupView(widgets_, gfx_, pal, pane, cfg, rt, micDevices_, res);
     }

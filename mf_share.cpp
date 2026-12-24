@@ -1,4 +1,4 @@
-// mf_share.cpp — C++20, Windows 10/11 x64. Target-size (10 MB) MP4 export and capture chime.
+// mf_share.cpp — C++20, Windows 10/11 x64. Trim-aware target-size (10 MB) MP4 export and capture chime.
 #include "mf_trim.hpp"
 
 #include <windows.h>
@@ -17,7 +17,8 @@
 
 namespace snapback::trim {
 
-bool exportTargetSizeMp4(const std::wstring& srcPath, const std::wstring& dstPath, double targetMb) {
+bool exportTargetSizeMp4(const std::wstring& srcPath, const std::wstring& dstPath, double targetMb,
+                         double inSec, double outSec) {
     if (srcPath.empty() || dstPath.empty() || targetMb < 1.0) return false;
     Microsoft::WRL::ComPtr<IMFAttributes> rAttr; MFCreateAttributes(&rAttr, 1);
     rAttr->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
@@ -34,10 +35,19 @@ bool exportTargetSizeMp4(const std::wstring& srcPath, const std::wstring& dstPat
     }
     if (srcVid == MAXDWORD) return false;
 
-    PROPVARIANT dv{}; double durSec = 10.0;
+    PROPVARIANT dv{}; double fullDur = 10.0;
     if (SUCCEEDED(reader->GetPresentationAttribute(static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &dv))) {
         ULONGLONG d100 = 0; PropVariantToUInt64(dv, &d100); PropVariantClear(&dv);
-        durSec = std::max(0.5, d100 / 10000000.0);
+        fullDur = std::max(0.5, d100 / 10000000.0);
+    }
+    const double startS = std::clamp(inSec, 0.0, std::max(0.0, fullDur - 0.25));
+    const double endS = (outSec > startS + 0.25) ? std::min(outSec, fullDur) : fullDur;
+    const double durSec = std::max(0.5, endS - startS);
+    const int64_t in100 = static_cast<int64_t>(startS * 10000000.0);
+    const int64_t out100 = static_cast<int64_t>(endS * 10000000.0);
+    if (startS > 0.05) {
+        PROPVARIANT sp{}; InitPropVariantFromInt64(in100, &sp);
+        reader->SetCurrentPosition(GUID_NULL, sp); PropVariantClear(&sp);
     }
 
     // Reserve audio budget (128 kbps per track) + 6% container overhead margin
@@ -82,22 +92,31 @@ bool exportTargetSizeMp4(const std::wstring& srcPath, const std::wstring& dstPat
     }
     if (FAILED(writer->BeginWriting())) return false;
 
+    const bool trimActive = (startS > 0.05 || endS < fullDur - 0.05);
+    int64_t base100 = -1; uint32_t wroteVid = 0;
     bool vidDone = false, audDone[2]{!audOk[0], !audOk[1]};
     for (int iter = 0; iter < 500000 && (!vidDone || !audDone[0] || !audDone[1]); ++iter) {
         DWORD idx = 0, fl = 0; LONGLONG ts = 0; Microsoft::WRL::ComPtr<IMFSample> s;
         if (FAILED(reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_ANY_STREAM), 0, &idx, &fl, &ts, &s))) break;
         const int aSlot = (idx == srcAud[0]) ? 0 : ((idx == srcAud[1]) ? 1 : -1);
-        if (fl & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) {
+        if ((fl & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) || (trimActive && s && ts > out100 && base100 >= 0)) {
             if (idx == srcVid) { vidDone = true; reader->SetStreamSelection(srcVid, FALSE); }
             else if (aSlot >= 0) { audDone[aSlot] = true; reader->SetStreamSelection(idx, FALSE); }
             else break;
             continue;
         }
         if (!s) continue;
-        if (idx == srcVid) writer->WriteSample(vOut, s.Get());
-        else if (aSlot >= 0 && audOk[aSlot]) writer->WriteSample(aOut[aSlot], s.Get());
+        if (trimActive && ts < in100 - 200000LL) continue;
+        if (idx == srcVid) {
+            if (base100 < 0) base100 = ts;
+            if (trimActive) s->SetSampleTime(std::max<LONGLONG>(0, ts - base100));
+            if (SUCCEEDED(writer->WriteSample(vOut, s.Get()))) ++wroteVid;
+        } else if (aSlot >= 0 && audOk[aSlot] && (!trimActive || base100 >= 0)) {
+            if (trimActive) s->SetSampleTime(std::max<LONGLONG>(0, ts - base100));
+            writer->WriteSample(aOut[aSlot], s.Get());
+        }
     }
-    return SUCCEEDED(writer->Finalize());
+    return wroteVid > 0 && SUCCEEDED(writer->Finalize());
 }
 
 void playSnapChime() {

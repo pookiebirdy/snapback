@@ -40,7 +40,12 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MBUTTONDOWN: if (wc) { wc->capturedVk = VK_MBUTTON; wc->capturedMods = currentMods(); } return 0;
         case WM_MOUSEWHEEL: if (wc) wc->pendingWheel += static_cast<float>(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA * 44.0f; return 0;
         case WM_KEYDOWN: case WM_SYSKEYDOWN:
-            if (wc) { if (wp == 'F') wc->keyF = true; else if (wp == VK_ESCAPE) wc->keyEsc = true; else if (wp == VK_SPACE) wc->keySpace = true; if (wp != VK_CONTROL && wp != VK_MENU && wp != VK_SHIFT && wp != VK_LWIN && wp != VK_RWIN) { wc->capturedVk = static_cast<uint32_t>(wp); wc->capturedMods = currentMods(); } } return 0;
+            if (wc) {
+                if (wp == 'F') wc->keyF = true; else if (wp == VK_ESCAPE) wc->keyEsc = true; else if (wp == VK_SPACE) wc->keySpace = true;
+                else if (wp == VK_LEFT) wc->keyLeft = true; else if (wp == VK_RIGHT) wc->keyRight = true;
+                else if (wp == 'I') wc->keyI = true; else if (wp == 'O') wc->keyO = true;
+                if (wp != VK_CONTROL && wp != VK_MENU && wp != VK_SHIFT && wp != VK_LWIN && wp != VK_RWIN) { wc->capturedVk = static_cast<uint32_t>(wp); wc->capturedMods = currentMods(); }
+            } return 0;
         case WM_SIZE: if (wc && wp != SIZE_MINIMIZED) { wc->winW = std::max(1u, static_cast<uint32_t>(LOWORD(lp))); wc->winH = std::max(1u, static_cast<uint32_t>(HIWORD(lp))); wc->resized = true; } return 0;
         case WM_DESTROY: PostQuitMessage(0); return 0;
         default: break;
@@ -48,7 +53,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 void releaseUi(AppRuntime& rt, ClipLibrary& lib, ClipPlayer& pl, std::unique_ptr<UiController>& ui, std::unique_ptr<SceneBg>& bg) {
-    rt.playerFullscreen = false; rt.capturingHotkey = false; pl.close(); lib.clearThumbs();
+    rt.playerFullscreen = false; rt.clipEditorOpen = false; rt.capturingHotkey = false; pl.close(); lib.clearThumbs();
     if (ui) { ui->shutdown(); ui.reset(); } if (bg) { bg->shutdown(); bg.reset(); }
     SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
 }
@@ -77,7 +82,9 @@ void applyFrameResult(HWND hwnd, const FrameResult& fr, AppSettings& cfg, AppRun
     if (fr.titlebarDrag && !rt.playerFullscreen) { ReleaseCapture(); SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0); }
     if (fr.trayClicked) { ShowWindow(hwnd, SW_MINIMIZE); releaseUi(rt, lib, pl, ui, bg); }
     if (fr.closeClicked) { if (cfg.startup.closeToTray) { hideToTray(hwnd, vis, rt, lib, pl, ui, bg); tray.showBalloon(L"Snapback Running", L"Click tray icon to reopen."); } else run = false; }
-    if (fr.clipNowClicked) eng.triggerClip(); if (fr.openFolderClicked) startup::openFolderInExplorer(cfg.clip.outputFolder);
+    if (fr.clipNowClicked) eng.triggerClip();
+    if (fr.openFolderClicked) startup::openFolderInExplorer(cfg.clip.outputFolder);
+    if (!fr.revealClipPath.empty()) startup::openFolderInExplorer(std::filesystem::path(fr.revealClipPath).parent_path().wstring(), fr.revealClipPath);
     if (fr.browseFolderClicked) { std::wstring ch; if (settings::browseFolderDialog(hwnd, ch)) { cfg.clip.outputFolder = ch; lib.scanFolder(ch); settings::save(cfg); eng.updateConfig(cfg); rt.toast = {L"Output folder updated", 2.0f, 2.0f}; } }
     if (fr.refreshWindowsClicked) eng.refreshWindowsNow(); if (fr.refreshClipsClicked) lib.scanFolder(cfg.clip.outputFolder);
     if (fr.resetClicked) { cfg = AppSettings{}; cfg.clip.outputFolder = paths::defaultClipsRoot(); rt.toast = {L"Defaults restored", 2.0f, 2.0f}; }
@@ -137,10 +144,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
             else { cfg.clip.hotkey = {wc.capturedMods, wc.capturedVk}; registerClipHotkey(hwnd, cfg.clip.hotkey, hkOk); settings::save(cfg); engine.updateConfig(cfg); rt.capturingHotkey = false; rt.toast = {L"Hotkey set: " + winenum::formatHotkey(cfg.clip.hotkey), 2.2f, 2.2f}; }
         }
         wc.capturedVk = 0;
-        if (wc.keyEsc && rt.playerFullscreen) rt.playerFullscreen = false;
-        if (wc.keyF && rt.activeTab == AppTab::Clips && player.isOpen()) rt.playerFullscreen = !rt.playerFullscreen;
+        if (wc.keyEsc) {
+            if (rt.playerFullscreen) rt.playerFullscreen = false;
+            else if (rt.activeTab == AppTab::Clips && rt.clipEditorOpen) { rt.clipEditorOpen = false; player.close(); }
+        }
+        if (wc.keyF && rt.activeTab == AppTab::Clips && player.isOpen()) { rt.playerFullscreen = !rt.playerFullscreen; rt.fsIdleSec = 0.f; }
         if (wc.keySpace && rt.activeTab == AppTab::Clips && player.isOpen()) player.togglePlay();
-        wc.keyEsc = wc.keyF = wc.keySpace = false; const bool hkDown = winenum::isHotkeyDown(cfg.clip.hotkey);
+        if (rt.activeTab == AppTab::Clips && player.isOpen()) {
+            const double step = player.isPlaying() ? 1.0 : 0.05;
+            if (wc.keyLeft) player.stepBy(-step);
+            if (wc.keyRight) player.stepBy(step);
+            if (const double dur = player.durationSec(); dur > 0.5) {
+                if (wc.keyI) { rt.trimInNorm = std::clamp(static_cast<float>(player.positionSec() / dur), 0.f, std::max(0.f, rt.trimOutNorm - 0.03f)); player.setPreviewRange(rt.trimInNorm * dur, rt.trimOutNorm * dur); }
+                if (wc.keyO) { rt.trimOutNorm = std::clamp(static_cast<float>(player.positionSec() / dur), std::min(1.f, rt.trimInNorm + 0.03f), 1.f); player.setPreviewRange(rt.trimInNorm * dur, rt.trimOutNorm * dur); }
+            }
+        }
+        wc.keyEsc = wc.keyF = wc.keySpace = wc.keyLeft = wc.keyRight = wc.keyI = wc.keyO = false; const bool hkDown = winenum::isHotkeyDown(cfg.clip.hotkey);
         if (const ULONGLONG nowMs = GetTickCount64(); !rt.capturingHotkey && (wantClip || (!hkOk && hkDown && !hkWas)) && (nowMs - lastHkMs >= 450ULL)) { lastHkMs = nowMs; engine.triggerClip(); }
         hkWas = hkDown;
         if (std::wstring savedClip, saveErr; engine.consumeSavedClip(savedClip, saveErr)) {
@@ -161,7 +180,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
         if (wc.resized) { ui->onResize(lib, player); bg->resize(wc.winW, wc.winH); wc.resized = false; }
         wc.inp.mx = wc.mx; wc.inp.my = wc.my; wc.inp.pressed = wc.pendingPress; wc.inp.released = wc.pendingRelease;
         const bool dbl = wc.pendingDblClick; wc.pendingDblClick = false; wc.inp.dt = dt; wc.inp.wheelDelta = wc.pendingWheel; wc.pendingPress = wc.pendingRelease = false; wc.pendingWheel = 0.f;
-        if (rt.activeTab == AppTab::Clips && !rt.playerFullscreen) rt.clipsScroll = std::max(0.f, rt.clipsScroll - wc.inp.wheelDelta);
+        if (rt.activeTab == AppTab::Clips && !rt.playerFullscreen && !rt.clipEditorOpen && wc.inp.openDropdownId == 0) rt.clipsScroll = std::max(0.f, rt.clipsScroll - wc.inp.wheelDelta);
+        if (std::abs(wc.mx - rt.lastMouseX) > 1.5f || std::abs(wc.my - rt.lastMouseY) > 1.5f || wc.inp.pressed) { rt.lastMouseX = wc.mx; rt.lastMouseY = wc.my; rt.fsIdleSec = 0.f; }
+        else if (rt.playerFullscreen) rt.fsIdleSec += dt;
         parX = theme::springStep(parX, std::clamp((wc.mx / static_cast<float>(std::max(1u, wc.winW))) * 2.f - 1.f, -1.f, 1.f), 7.5f, dt, cfg.style.smoothAnims);
         parY = theme::springStep(parY, std::clamp((wc.my / static_cast<float>(std::max(1u, wc.winH))) * 2.f - 1.f, -1.f, 1.f), 7.5f, dt, cfg.style.smoothAnims);
         const FrameResult fr = ui->render(*bg, cfg, rt, wc.inp, dbl, engine, lib, player, parX, parY);

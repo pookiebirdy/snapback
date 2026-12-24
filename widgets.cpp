@@ -160,4 +160,119 @@ bool UiWidgets::timelineScrubber(int id, D2D1_RECT_F rc, double posSec, double d
     return false;
 }
 
+TimelineResult UiWidgets::studioTimeline(int id, D2D1_RECT_F rc, double posSec, double durSec,
+                                         float& trimIn, float& trimOut, const std::vector<float>& momentPeaks,
+                                         int audioTracks, int audioMode) {
+    TimelineResult out{};
+    const float w = std::max(1.f, rc.right - rc.left);
+    const D2D1_RECT_F lane{rc.left, rc.top, rc.right, rc.top + 28.f};
+    const float inX = lane.left + w * std::clamp(trimIn, 0.f, 1.f);
+    const float outX = lane.left + w * std::clamp(trimOut, 0.f, 1.f);
+    const float hoverNorm = std::clamp((in_->mx - lane.left) / w, 0.f, 1.f);
+    const int idIn = id + 1, idOut = id + 2;
+
+    const bool hovIn = (in_->openDropdownId == 0 && durSec > 0.5 && hit({inX - 8.f, lane.top - 2.f, inX + 8.f, lane.bottom + 2.f}));
+    const bool hovOut = (in_->openDropdownId == 0 && durSec > 0.5 && hit({outX - 8.f, lane.top - 2.f, outX + 8.f, lane.bottom + 2.f}));
+    const bool hovLane = (in_->openDropdownId == 0 && hit({lane.left - 6.f, lane.top - 3.f, lane.right + 6.f, lane.bottom + 3.f}));
+
+    if (in_->pressed && durSec > 0.05) {
+        if (hovIn && (!hovOut || std::abs(in_->mx - inX) <= std::abs(in_->mx - outX))) in_->activeId = idIn;
+        else if (hovOut) in_->activeId = idOut;
+        else if (hovLane) in_->activeId = id;
+    }
+
+    static float lastSent = -1.f;
+    const bool dragIn = (in_->activeId == idIn && in_->down);
+    const bool dragOut = (in_->activeId == idOut && in_->down);
+    const bool dragPlay = (in_->activeId == id && in_->down);
+    const float minSpan = (durSec > 0.5) ? std::max(0.02f, static_cast<float>(0.35 / durSec)) : 0.04f;
+
+    if (dragIn && durSec > 0.5) {
+        const float ni = std::clamp(hoverNorm, 0.f, std::max(0.f, trimOut - minSpan));
+        if (std::abs(ni - trimIn) > 1e-4f) { trimIn = ni; out.trimChanged = true; }
+        if (std::abs(ni - lastSent) > 0.025f) { out.seekChanged = true; out.seekSec = ni * durSec; lastSent = ni; }
+    } else if (dragOut && durSec > 0.5) {
+        const float no = std::clamp(hoverNorm, std::min(1.f, trimIn + minSpan), 1.f);
+        if (std::abs(no - trimOut) > 1e-4f) { trimOut = no; out.trimChanged = true; }
+        if (std::abs(no - lastSent) > 0.025f) { out.seekChanged = true; out.seekSec = no * durSec; lastSent = no; }
+    } else if (durSec > 0.01) {
+        if ((hovLane && in_->pressed && in_->activeId == id) || (in_->activeId == id && in_->released)) {
+            out.seekChanged = true; out.seekSec = hoverNorm * durSec; lastSent = hoverNorm;
+        } else if (dragPlay && std::abs(hoverNorm - lastSent) > 0.03f) {
+            out.seekChanged = true; out.seekSec = hoverNorm * durSec; lastSent = hoverNorm;
+        }
+    }
+    if (in_->released && (in_->activeId == idIn || in_->activeId == idOut) && durSec > 0.5) {
+        out.seekChanged = true; out.seekSec = ((in_->activeId == idIn) ? trimIn : trimOut) * durSec;
+    }
+
+    // Track base + out-of-trim shading + active kept clip bar
+    gfx_->drawRoundedRect(lane, 7.f, {0.030f, 0.034f, 0.048f, 0.94f}, {1, 1, 1, 0.09f}, 1.0f);
+    const float curInX = lane.left + w * std::clamp(trimIn, 0.f, 1.f);
+    const float curOutX = lane.left + w * std::clamp(trimOut, 0.f, 1.f);
+    const bool trimmed = (trimIn > 0.004f || trimOut < 0.996f);
+    if (curInX > lane.left + 2.f) gfx_->drawRoundedRect({lane.left + 1.f, lane.top + 1.f, curInX, lane.bottom - 1.f}, 6.f, {0.01f, 0.012f, 0.018f, 0.68f}, {0, 0, 0, 0}, 0.f);
+    if (curOutX < lane.right - 2.f) gfx_->drawRoundedRect({curOutX, lane.top + 1.f, lane.right - 1.f, lane.bottom - 1.f}, 6.f, {0.01f, 0.012f, 0.018f, 0.68f}, {0, 0, 0, 0}, 0.f);
+
+    const float prog = dragPlay ? hoverNorm : ((durSec > 0.01) ? std::clamp(static_cast<float>(posSec / durSec), 0.f, 1.f) : 0.f);
+    const float curX = lane.left + w * prog;
+    gfx_->drawRoundedRect({curInX, lane.top + 2.f, std::max(curInX + 4.f, curOutX), lane.bottom - 2.f}, 5.f,
+                          theme::withAlpha(pal_->accent, trimmed ? 0.22f : 0.13f),
+                          theme::withAlpha(pal_->accent, trimmed ? 0.72f : 0.30f), 1.0f);
+    if (curX > curInX + 2.f) {
+        gfx_->drawRoundedRect({curInX + 1.f, lane.top + 3.f, std::min(curOutX - 1.f, curX), lane.bottom - 3.f}, 4.f,
+                              theme::withAlpha(pal_->accent, 0.34f), {0, 0, 0, 0}, 0.f);
+    }
+
+    // Action-peak ticks along upper lane edge
+    gfx_->setColor(pal_->peakAmber);
+    for (float pk : momentPeaks) {
+        const float px = lane.left + w * std::clamp(pk, 0.f, 1.f);
+        gfx_->dc()->DrawLine({px, lane.top + 3.f}, {px, lane.top + 10.f}, gfx_->brush(), 2.2f);
+    }
+
+    // Left (In) & Right (Out) draggable trim bracket handles
+    auto drawHandle = [&](float hx, bool active) {
+        const Rgba col = active ? Rgba{1.f, 1.f, 1.f, 1.f} : pal_->accent;
+        gfx_->drawRoundedRect({hx - 4.5f, lane.top - 1.f, hx + 4.5f, lane.bottom + 1.f}, 3.5f, col, {0.02f, 0.03f, 0.05f, 0.85f}, 0.8f);
+        gfx_->setColor({0.04f, 0.06f, 0.10f, 0.90f});
+        gfx_->dc()->DrawLine({hx, lane.top + 7.f}, {hx, lane.bottom - 7.f}, gfx_->brush(), 1.4f);
+    };
+    drawHandle(curInX, hovIn || dragIn);
+    drawHandle(curOutX, hovOut || dragOut);
+
+    // Playhead needle & pill cap
+    gfx_->setColor({0.98f, 0.99f, 1.f, 0.98f});
+    gfx_->dc()->DrawLine({curX, lane.top - 2.f}, {curX, lane.bottom + 2.f}, gfx_->brush(), 2.0f);
+    gfx_->dc()->FillEllipse(D2D1::Ellipse({curX, lane.top - 1.f}, 4.2f, 4.2f), gfx_->brush());
+
+    // Hover or drag timecode tooltip
+    if ((hovLane || dragIn || dragOut || dragPlay) && durSec > 0.05) {
+        const float tipN = dragIn ? trimIn : (dragOut ? trimOut : hoverNorm);
+        const float tx = std::clamp(lane.left + w * tipN, lane.left + 26.f, lane.right - 26.f);
+        const D2D1_RECT_F tip{tx - 26.f, lane.top - 24.f, tx + 26.f, lane.top - 5.f};
+        gfx_->drawRoundedRect(tip, 6.f, {0.04f, 0.05f, 0.08f, 0.96f}, theme::withAlpha(pal_->accent, 0.55f), 0.9f);
+        gfx_->drawText(theme::fmtDuration(tipN * durSec), tip, 4, pal_->textPrimary, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+
+    // Audio track indicator strip under the video trim lane
+    const float ay = lane.bottom + 5.f;
+    if (audioTracks > 1) {
+        const float half = (w - 6.f) * 0.5f;
+        const bool gOn = (audioMode == 0 || audioMode == 1), mOn = (audioMode == 0 || audioMode == 2);
+        gfx_->drawRoundedRect({lane.left, ay, lane.left + half, ay + 12.f}, 4.f,
+                              gOn ? theme::withAlpha(pal_->accent, 0.22f) : Rgba{1, 1, 1, 0.04f},
+                              gOn ? theme::withAlpha(pal_->accent, 0.50f) : Rgba{1, 1, 1, 0.08f}, 0.8f);
+        gfx_->drawText(L"GAME TRACK", {lane.left, ay, lane.left + half, ay + 12.f}, 4, gOn ? pal_->textPrimary : pal_->textMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+        gfx_->drawRoundedRect({lane.left + half + 6.f, ay, lane.right, ay + 12.f}, 4.f,
+                              mOn ? theme::withAlpha(pal_->statusOk, 0.20f) : Rgba{1, 1, 1, 0.04f},
+                              mOn ? theme::withAlpha(pal_->statusOk, 0.48f) : Rgba{1, 1, 1, 0.08f}, 0.8f);
+        gfx_->drawText(L"MIC TRACK", {lane.left + half + 6.f, ay, lane.right, ay + 12.f}, 4, mOn ? pal_->textPrimary : pal_->textMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+    } else if (audioTracks == 1) {
+        gfx_->drawRoundedRect({lane.left, ay, lane.right, ay + 12.f}, 4.f, {1, 1, 1, 0.045f}, {1, 1, 1, 0.08f}, 0.8f);
+        gfx_->drawText(L"AUDIO TRACK  ·  STEREO AAC", {lane.left, ay, lane.right, ay + 12.f}, 4, pal_->textMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    return out;
+}
+
 } // namespace snapback

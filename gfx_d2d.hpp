@@ -16,7 +16,8 @@ namespace snapback {
 
 enum class IconKind {
     Bolt = 0, Window, Film, Palette, Gear, Play, Pause, Scissors, Folder, Trash,
-    Pin, Minimize, Close, Tray, Fullscreen, ExitFullscreen, Mic, AudioWave, Share, Spark
+    Pin, Minimize, Close, Tray, Fullscreen, ExitFullscreen, Mic, AudioWave, Share, Spark,
+    Volume, Mute, Back, Check, Loop
 };
 
 class GfxD2D {

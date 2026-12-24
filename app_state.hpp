@@ -11,6 +11,7 @@ struct Rgba { float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f; };
 
 enum class AppTab { Clip = 0, Clips, Setup };
 enum class VideoCodec { Auto = 0, Av1, Hevc, H264 };
+enum class AppCategory : uint8_t { Other = 0, Game, Emulator, App };
 
 struct HotkeyBind {
     uint32_t mods = 0x0001; // MOD_ALT
@@ -29,7 +30,9 @@ struct ClipConfig {
     bool adaptiveIdleSkip = true; // Throttle unchanged menus/loading frames to shrink MP4
     HotkeyBind hotkey{};
     bool onlySelectedWindows = true;
+    bool autoDetectGame = false;
     bool onlyWhenFocused = false;
+    bool openClipsFullscreen = false;
     bool captureCursor = true;
     bool hideCaptureBorder = true;
     bool organizeByGame = true;
@@ -80,8 +83,10 @@ struct WindowEntry {
     uint64_t hwndValue = 0;
     uint32_t pid = 0;
     int width = 0, height = 0;
-    std::wstring title, exeName;
+    std::wstring title, exeName, exePath, displayName;
     bool selected = false, pinned = false, foreground = false, likelyGame = false;
+    AppCategory category = AppCategory::Other;
+    uint32_t brandRgb = 0x60A5FA;
 };
 
 struct ClipRecord {
@@ -100,7 +105,7 @@ struct EngineTelemetry {
     bool capturing = false, armed = false, pausedOccluded = false, usingProcessAudio = false, diskRingActive = false;
     uint64_t armedHwnd = 0;
     uint32_t armedPid = 0;
-    std::wstring armedTitle = L"No window selected", armedExe, statusLine = L"Idle";
+    std::wstring armedTitle = L"No window selected", armedExe, armedDisplay, statusLine = L"Idle";
     std::wstring codecLabel = L"Auto";
     double bufferedSec = 0.0, ringMegabytes = 0.0, processWsMb = 0.0, lastClipSaveMs = 0.0;
     uint64_t clipsSaved = 0;
@@ -113,10 +118,12 @@ struct AppRuntime {
     float tabAnim = 1.0f, openAnim = 0.0f, clipPulse = 0.0f;
     ToastState toast{};
     EngineTelemetry engine{};
-    std::wstring selectedClipPath, activeGameFilter = L"All";
+    std::wstring selectedClipPath, activeGameFilter = L"All", confirmDeletePath;
     float clipsScroll = 0.0f, trimInNorm = 0.0f, trimOutNorm = 1.0f;
-    int selectedWinDrop = 0, playerAudioMode = 0;
-    bool playerFullscreen = false, capturingHotkey = false, exportingShare = false;
+    float fsIdleSec = 0.0f, lastMouseX = -1.0f, lastMouseY = -1.0f, savedVolume = 0.85f;
+    int selectedWinDrop = 0, playerAudioMode = 0, clipsSortMode = 0, playerSpeedIdx = 2;
+    bool clipEditorOpen = false, playerFullscreen = false, playerMuted = false;
+    bool capturingHotkey = false, exportingShare = false;
 };
 
 } // namespace snapback

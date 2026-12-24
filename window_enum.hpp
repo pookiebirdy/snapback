@@ -13,7 +13,7 @@ std::vector<WindowEntry> enumerateWindows(const std::vector<std::wstring>& pinne
                                           const std::vector<uint64_t>& selectedHwnds);
 
 bool pickTargetWindow(const std::vector<WindowEntry>& entries, bool onlySelected,
-                      bool onlyFocused, WindowEntry& outTarget);
+                      bool onlyFocused, WindowEntry& outTarget, bool autoDetectGame = false);
 
 std::wstring formatHotkey(const HotkeyBind& hk);
 bool isHotkeyDown(const HotkeyBind& hk);

@@ -33,8 +33,9 @@ RAM costs real money and games need all of it. Snapback shuts down its UI when m
 
 - **2.4 MB idle** — tears down its UI when minimized (`30.8 MB` when open).
 - **20-minute replays on disk** — keeps long buffers off your RAM.
+- **300+ games & apps recognized** — live window icons in the picker, automatic game detection (Fortnite, STRAFTAT, R.E.P.O., Among Us, Valorant, CS2, Minecraft, and more), and clean per-game folders.
+- **Built-in Clip Studio** — 3-column clip gallery, draggable trim handles, slow-mo/fast playback (`0.25x–2x`), trim-aware 10 MB share export, dual-track audio stems, and optional fullscreen playback.
 - **No tracking, no login, no ads** — everything stays local on your PC.
-- **Dual-track audio** — separate game & mic tracks for editing.
 
 <p align="center">
   <img src="assets/ui-clip.png" width="49%" alt="Snapback Clip tab" />
@@ -48,7 +49,9 @@ RAM costs real money and games need all of it. Snapback shuts down its UI when m
 | `Alt + C` | Save clip |
 | `F` or double-click video | Fullscreen player |
 | `Space` | Play / Pause |
-| `Esc` | Exit fullscreen or cancel rebind |
+| `Left` / `Right` | Seek ±1s (or step frame when paused) |
+| `I` / `O` | Set trim In / Out at playhead |
+| `Esc` | Exit fullscreen, close editor, or cancel rebind |
 
 ## Install
 

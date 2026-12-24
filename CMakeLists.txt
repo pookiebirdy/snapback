@@ -9,6 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(SNAPBACK_CORE_SRCS
     settings.cpp
     startup.cpp
+    game_catalog.cpp
     window_enum.cpp
     clip_ring.cpp
     disk_ring.cpp
@@ -33,10 +34,12 @@ set(SNAPBACK_UI_SRCS
     scene_bg.cpp
     gfx_d2d.cpp
     gfx_icons.cpp
+    icon_cache.cpp
     widgets.cpp
     widgets_extra.cpp
     ui_capture.cpp
     ui_clips.cpp
+    ui_clip_editor.cpp
     ui_settings.cpp
     ui.cpp
     main.cpp
@@ -51,6 +54,9 @@ set(SNAPBACK_HDRS
     theme.hpp
     settings.hpp
     startup.hpp
+    game_catalog.hpp
+    game_catalog_data.hpp
+    icon_cache.hpp
     window_enum.hpp
     clip_ring.hpp
     disk_ring.hpp

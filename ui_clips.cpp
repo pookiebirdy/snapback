@@ -1,87 +1,30 @@
-// ui_clips.cpp — C++20, Windows Direct2D. Clips tab: 16:9 player, fullscreen, peaks, trim, 10 MB export.
+// ui_clips.cpp — C++20, Windows Direct2D. Redesigned 3-column Clips Gallery + Fullscreen/Editor router.
 #include "ui_tabs.hpp"
-#include "mf_trim.hpp"
+#include "game_catalog.hpp"
 #include "window_enum.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cstdio>
 #include <filesystem>
-#include <thread>
 
 namespace snapback {
 namespace {
 
-std::atomic<int> gShareState{0}; // 0=idle, 1=running, 2=ok, 3=fail
 D2D1_RECT_F mv(D2D1_RECT_F r, float dx, float dy) { return {r.left + dx, r.top + dy, r.right + dx, r.bottom + dy}; }
 
-const ClipRecord* findClipRec(const ClipLibrary& lib, const std::wstring& path) {
-    for (const auto& r : lib.items()) if (r.fullPath == path) return &r;
-    return nullptr;
-}
-
-void drawPlayerControls(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_RECT_F rc,
-                        AppRuntime& rt, ClipLibrary& lib, ClipPlayer& player, FrameResult& res, bool fs) {
-    const double pos = player.positionSec(), dur = player.durationSec();
-    const ClipRecord* selRec = findClipRec(lib, player.currentPath());
-    static const std::vector<float> kNoPeaks;
-    const std::vector<float>& peaks = selRec ? selRec->momentPeaks : kNoPeaks;
-    double seekSec = 0.0;
-    if (w.timelineScrubber(330, {rc.left, rc.top, rc.right - 84.f, rc.top + 22.f}, pos, dur, rt.trimInNorm, rt.trimOutNorm, peaks, seekSec)) player.seek(seekSec);
-    gfx.drawText(theme::fmtDuration(pos) + L" / " + theme::fmtDuration(dur), {rc.right - 82.f, rc.top, rc.right, rc.top + 22.f}, 4, pal.textPrimary, DWRITE_TEXT_ALIGNMENT_TRAILING);
-
-    const float y = rc.top + 29.f, h = 30.f; float bx = rc.left;
-    auto pushBtn = [&](int id, float bw, const std::wstring& lbl, bool prim, bool en = true) {
-        const bool hit = w.button(id, {bx, y, bx + bw, y + h}, lbl, prim, en); bx += bw + 6.f; return hit;
-    };
-    if (pushBtn(331, 62.f, player.isPlaying() ? L"Pause" : L"Play", player.isPlaying(), player.isOpen())) player.togglePlay();
-    if (pushBtn(332, 50.f, player.isLooping() ? L"Loop" : L"Once", player.isLooping(), player.isOpen())) player.setLoop(!player.isLooping());
-    if (!fs) {
-        if (pushBtn(333, 36.f, L"In", false, dur > 0.5) && dur > 0.5) rt.trimInNorm = std::clamp(static_cast<float>(pos / dur), 0.f, std::max(0.f, rt.trimOutNorm - 0.04f));
-        if (pushBtn(334, 40.f, L"Out", false, dur > 0.5) && dur > 0.5) rt.trimOutNorm = std::clamp(static_cast<float>(pos / dur), std::min(1.f, rt.trimInNorm + 0.04f), 1.f);
-        if (pushBtn(335, 50.f, L"Trim", true, player.isOpen() && dur > 0.5)) {
-            const std::filesystem::path src(player.currentPath());
-            const bool ok = trim::trimMp4Clip(src.wstring(), (src.parent_path() / (src.stem().wstring() + L"_trim.mp4")).wstring(), rt.trimInNorm * dur, rt.trimOutNorm * dur);
-            rt.toast = {ok ? L"Lossless trim saved" : L"Trim failed", 2.2f, 2.2f};
-            if (ok) res.refreshClipsClicked = true;
-        }
-        if (const int st = gShareState.load(); st == 2 || st == 3) {
-            gShareState.store(0); rt.exportingShare = false;
-            rt.toast = {st == 2 ? L"Saved 10 MB MP4" : L"10 MB export failed", 2.6f, 2.6f};
-            if (st == 2) res.refreshClipsClicked = true;
-        }
-        if (pushBtn(340, 56.f, rt.exportingShare ? L"..." : L"10 MB", false, player.isOpen() && !rt.exportingShare)) {
-            rt.exportingShare = true; gShareState.store(1); const std::filesystem::path src(player.currentPath());
-            std::thread([s = src.wstring(), d = (src.parent_path() / (src.stem().wstring() + L"_10mb.mp4")).wstring()]() { gShareState.store(trim::exportTargetSizeMp4(s, d, 9.2) ? 2 : 3); }).detach();
-        }
-    }
-    if (pushBtn(337, 54.f, L"Stems", false, player.isOpen())) {
-        const int n = trim::exportAudioStemsWav(player.currentPath());
-        rt.toast = {n > 0 ? (L"Exported " + std::to_wstring(n) + L" WAV stems") : L"No audio stream", 2.2f, 2.2f};
-    }
-    const bool multiAud = player.audioStreamCount() > 1;
-    const wchar_t* modes[3] = {L"Mix", L"Game", L"Mic"};
-    if (multiAud) {
-        if (pushBtn(338, 54.f, modes[player.audioMode() % 3], false, true)) {
-            const int nm = (player.audioMode() + 1) % 3; rt.playerAudioMode = nm; player.setAudioMode(nm);
-        }
-    } else if (player.isOpen()) {
-        gfx.drawRoundedRect({bx, y + 4.f, bx + 34.f, y + h - 4.f}, 6.f, {1.f, 1.f, 1.f, 0.05f}, {1.f, 1.f, 1.f, 0.09f}, 0.8f);
-        gfx.drawText(L"1T", {bx, y + 4.f, bx + 34.f, y + h - 4.f}, 4, pal.textMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
-        bx += 40.f;
-    }
-    if (!peaks.empty() && pushBtn(341, 46.f, L"Peak", false, dur > 0.5)) {
-        const float curN = static_cast<float>(pos / std::max(0.1, dur)); float target = peaks.front();
-        for (float pk : peaks) if (pk > curN + 0.03f) { target = pk; break; }
-        player.seek(target * dur);
-    }
-    if (!fs && w.iconButton(336, {rc.right - 68.f, y, rc.right - 36.f, y + h}, IconKind::Trash, false) && !rt.selectedClipPath.empty()) {
-        const std::wstring del = rt.selectedClipPath; player.close();
-        if (lib.deleteClip(del)) { rt.selectedClipPath.clear(); rt.toast = {L"Clip deleted", 1.8f, 1.8f}; res.refreshClipsClicked = true; }
-    }
-    if (w.iconButton(339, {rc.right - 32.f, y, rc.right, y + h}, fs ? IconKind::ExitFullscreen : IconKind::Fullscreen, fs)) {
-        if (fs || player.isOpen()) rt.playerFullscreen = !rt.playerFullscreen;
-    }
+void openClip(const ClipRecord& rec, AppRuntime& rt, ClipPlayer& player, bool goFullscreen) {
+    rt.selectedClipPath = rec.fullPath;
+    rt.confirmDeletePath.clear();
+    rt.trimInNorm = 0.f;
+    rt.trimOutNorm = 1.f;
+    rt.playerSpeedIdx = 2;
+    rt.playerAudioMode = 0;
+    rt.clipEditorOpen = true;
+    rt.playerFullscreen = goFullscreen;
+    rt.fsIdleSec = 0.f;
+    player.open(rec.fullPath);
+    player.setSpeed(1.0f);
+    player.setVolume(rt.playerMuted ? 0.f : rt.savedVolume);
 }
 
 } // namespace
@@ -89,67 +32,147 @@ void drawPlayerControls(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2
 void renderClipsView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_RECT_F pane,
                      AppSettings& cfg, AppRuntime& rt, bool dblClick, ClipLibrary& lib, ClipPlayer& player, FrameResult& res) {
     if (rt.playerFullscreen) {
-        gfx.drawRoundedRect(pane, 0.f, {0.01f, 0.01f, 0.015f, 0.98f}, {0, 0, 0, 0}, 0.f);
-        const D2D1_RECT_F vidRc{0.f, 0.f, pane.right, pane.bottom - 86.f};
-        if (ID2D1Bitmap1* frame = player.tickAndGetBitmap(gfx.dc())) gfx.drawBitmapFit(frame, vidRc, 0.f);
-        if (w.clicked(vidRc)) player.togglePlay();
-        if (dblClick && w.hit(vidRc)) rt.playerFullscreen = false;
-        const D2D1_RECT_F dock{pane.right * 0.5f - 310.f, pane.bottom - 74.f, pane.right * 0.5f + 310.f, pane.bottom - 14.f};
-        gfx.drawGlassCard({dock.left - 18.f, dock.top - 12.f, dock.right + 18.f, dock.bottom + 10.f}, 16.f, pal, 0.34f);
-        drawPlayerControls(w, gfx, pal, dock, rt, lib, player, res, true);
+        renderClipFullscreen(w, gfx, pal, pane, rt, dblClick, lib, player, res);
         return;
     }
+    if (rt.clipEditorOpen && !rt.selectedClipPath.empty()) {
+        renderClipEditorView(w, gfx, pal, pane, cfg, rt, dblClick, lib, player, res);
+        return;
+    }
+
     const float ta = rt.tabAnim;
-    auto snap = [&](float delay, float ox, float oy) { const float k = theme::snapFactor(ta, delay); return std::pair<float, float>{ox * k, oy * k}; };
-    auto [cx0, cy0] = snap(0.00f, 0.f, 24.f);
+    auto snap = [&](float d, float ox, float oy) { const float k = theme::snapFactor(ta, d); return std::pair<float, float>{ox * k, oy * k}; };
+    auto [cx0, cy0] = snap(0.00f, 0.f, 22.f);
     const D2D1_RECT_F card = mv(pane, cx0, cy0);
     gfx.drawGlassCard(card, cfg.style.cornerRadius, pal, 0.24f);
 
     const float x = card.left + 16.f, r = card.right - 16.f, gy = card.top + 14.f;
-    auto [fx1, fy1] = snap(0.05f, -56.f, -32.f); float gx = x; const auto& games = lib.games();
-    for (size_t i = 0; i < games.size() && i < 4; ++i) {
-        const std::wstring lbl = (i == 0) ? games[0] : theme::shortGameLabel(games[i]);
-        const float pw = std::clamp(static_cast<float>(lbl.size()) * 8.0f + 26.f, 52.f, 130.f);
-        if (gx + pw > r - 202.f) break;
-        if (w.button(310 + static_cast<int>(i), mv({gx, gy, gx + pw, gy + 28.f}, fx1, fy1), lbl, rt.activeGameFilter == games[i])) { rt.activeGameFilter = games[i]; rt.clipsScroll = 0.f; }
-        gx += pw + 7.f;
+    auto [fx1, fy1] = snap(0.05f, -52.f, -26.f);
+    float gx = x;
+    const auto& games = lib.games();
+    for (size_t i = 0; i < games.size() && i < 6; ++i) {
+        const std::wstring lbl = (i == 0) ? games[0] : catalog::lookupByLabel(games[i]).displayName;
+        const float pw = std::clamp(static_cast<float>(lbl.size()) * 7.6f + 26.f, 52.f, 134.f);
+        if (gx + pw > r - 310.f) break;
+        if (w.button(310 + static_cast<int>(i), mv({gx, gy, gx + pw, gy + 28.f}, fx1, fy1), lbl, rt.activeGameFilter == games[i])) {
+            rt.activeGameFilter = games[i]; rt.clipsScroll = 0.f; rt.confirmDeletePath.clear();
+        }
+        gx += pw + 6.f;
     }
-    auto [fx2, fy2] = snap(0.08f, 56.f, -32.f);
-    if (w.button(301, mv({r - 190.f, gy, r - 98.f, gy + 28.f}, fx2, fy2), L"Folder", false)) res.openFolderClicked = true;
-    if (w.button(302, mv({r - 90.f, gy, r, gy + 28.f}, fx2, fy2), L"Refresh", false)) res.refreshClipsClicked = true;
+
+    auto [fx2, fy2] = snap(0.08f, 52.f, -26.f);
+    const wchar_t* sortLbls[3] = {L"Newest", L"Longest", L"Largest"};
+    if (w.button(303, mv({r - 302.f, gy, r - 234.f, gy + 28.f}, fx2, fy2), sortLbls[rt.clipsSortMode % 3], false)) {
+        rt.clipsSortMode = (rt.clipsSortMode + 1) % 3;
+    }
+    if (w.button(304, mv({r - 228.f, gy, r - 146.f, gy + 28.f}, fx2, fy2), L"Open FS", cfg.clip.openClipsFullscreen)) {
+        cfg.clip.openClipsFullscreen = !cfg.clip.openClipsFullscreen; res.settingsDirty = true;
+    }
+    if (w.button(301, mv({r - 140.f, gy, r - 74.f, gy + 28.f}, fx2, fy2), L"Folder", false)) res.openFolderClicked = true;
+    if (w.button(302, mv({r - 68.f, gy, r, gy + 28.f}, fx2, fy2), L"Refresh", false)) res.refreshClipsClicked = true;
 
     std::vector<const ClipRecord*> filtered;
-    for (const auto& rec : lib.items()) if (rt.activeGameFilter == L"All" || rec.gameFolder == rt.activeGameFilter) filtered.push_back(&rec);
-    auto [lx0, ly0] = snap(0.11f, -74.f, 20.f);
-    const D2D1_RECT_F lRc = mv({x, gy + 40.f, x + 236.f, card.bottom - 14.f}, lx0, ly0);
-    const float maxSc = std::max(0.f, static_cast<float>(filtered.size()) * 64.f - (lRc.bottom - lRc.top));
+    uint64_t totalBytes = 0;
+    for (const auto& rec : lib.items()) {
+        if (rt.activeGameFilter == L"All" || rec.gameFolder == rt.activeGameFilter) {
+            filtered.push_back(&rec); totalBytes += rec.sizeBytes;
+        }
+    }
+    if (rt.clipsSortMode == 1) std::sort(filtered.begin(), filtered.end(), [](const ClipRecord* a, const ClipRecord* b) { return a->durationSec > b->durationSec; });
+    else if (rt.clipsSortMode == 2) std::sort(filtered.begin(), filtered.end(), [](const ClipRecord* a, const ClipRecord* b) { return a->sizeBytes > b->sizeBytes; });
+
+    auto [gx0, gy0] = snap(0.11f, 0.f, 24.f);
+    const D2D1_RECT_F gridRc = mv({x, gy + 40.f, r, card.bottom - 26.f}, gx0, gy0);
+
+    if (filtered.empty()) {
+        gfx.drawRoundedRect(gridRc, 12.f, {0.016f, 0.019f, 0.028f, 0.60f}, {1, 1, 1, 0.08f}, 1.0f);
+        const float cx = (gridRc.left + gridRc.right) * 0.5f, cy = (gridRc.top + gridRc.bottom) * 0.5f;
+        gfx.drawSnapbackLogo({cx, cy - 26.f}, 20.f, pal.accent);
+        gfx.drawText(L"No clips yet", {gridRc.left, cy + 4.f, gridRc.right, cy + 28.f}, 1, pal.textPrimary, DWRITE_TEXT_ALIGNMENT_CENTER);
+        gfx.drawText(L"Pick a game in Clip and press " + winenum::formatHotkey(cfg.clip.hotkey) + L" to save a replay.", {gridRc.left, cy + 28.f, gridRc.right, cy + 50.f}, 3, pal.textMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
+        return;
+    }
+
+    constexpr int kCols = 3;
+    constexpr float kGap = 14.f, kCardH = 186.f;
+    const float gridW = (gridRc.right - gridRc.left) - 8.f;
+    const float cardW = (gridW - kGap * (kCols - 1)) / kCols;
+    const int rows = static_cast<int>((filtered.size() + kCols - 1) / kCols);
+    const float contentH = rows * (kCardH + kGap);
+    const float maxSc = std::max(0.f, contentH - (gridRc.bottom - gridRc.top));
     rt.clipsScroll = std::clamp(rt.clipsScroll, 0.f, maxSc);
+
     lib.beginUiFrame();
-    gfx.dc()->PushAxisAlignedClip(lRc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    gfx.dc()->PushAxisAlignedClip(gridRc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     for (size_t i = 0; i < filtered.size(); ++i) {
-        const auto* rec = filtered[i]; const float ry = lRc.top + i * 64.f - rt.clipsScroll;
-        if (ry + 56.f < lRc.top || ry > lRc.bottom) continue;
-        const D2D1_RECT_F row{lRc.left, ry, lRc.right, ry + 56.f}; const bool sel = (rt.selectedClipPath == rec->fullPath), hov = w.hit(row);
-        gfx.drawRoundedRect(row, 8.f, sel ? Rgba{0.14f, 0.24f, 0.44f, 0.56f} : Rgba{0.032f, 0.038f, 0.052f, 0.70f}, sel ? theme::withAlpha(pal.accent, 0.78f) : (hov ? Rgba{1, 1, 1, 0.24f} : pal.borderOuter), 1.0f);
-        if (ID2D1Bitmap1* th = lib.getOrLoadThumb(gfx.dc(), rec->fullPath)) gfx.drawBitmapFit(th, {row.left + 4.f, row.top + 4.f, row.left + 88.f, row.bottom - 4.f}, 5.f);
-        gfx.drawText(theme::shortGameLabel(rec->gameFolder), {row.left + 94.f, row.top + 7.f, row.right - 34.f, row.top + 26.f}, 2, pal.textPrimary);
-        gfx.drawText(rec->audioTracks > 1 ? L"2T" : L"1T", {row.right - 32.f, row.top + 7.f, row.right - 6.f, row.top + 24.f}, 4, rec->audioTracks > 1 ? pal.accent : pal.textMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        gfx.drawText(theme::fmtDuration(rec->durationSec) + L" · " + theme::fmtBytes(rec->sizeBytes), {row.left + 94.f, row.top + 28.f, row.right - 6.f, row.bottom - 6.f}, 4, pal.textMuted);
-        if (w.hit(lRc) && w.clicked(row)) { rt.selectedClipPath = rec->fullPath; rt.trimInNorm = 0.f; rt.trimOutNorm = 1.f; player.open(rec->fullPath); }
+        const auto* rec = filtered[i];
+        const int col = static_cast<int>(i % kCols), row = static_cast<int>(i / kCols);
+        const float cx = gridRc.left + col * (cardW + kGap);
+        const float cy = gridRc.top + row * (kCardH + kGap) - rt.clipsScroll;
+        if (cy + kCardH < gridRc.top || cy > gridRc.bottom) continue;
+
+        const D2D1_RECT_F cRc{cx, cy, cx + cardW, cy + kCardH};
+        const D2D1_RECT_F thRc{cx + 5.f, cy + 5.f, cx + cardW - 5.f, cy + 138.f};
+        const bool hov = w.hit(gridRc) && w.hit(cRc);
+        const bool sel = (rt.selectedClipPath == rec->fullPath);
+        gfx.drawRoundedRect(cRc, 11.f, hov ? Rgba{0.055f, 0.068f, 0.098f, 0.88f} : Rgba{0.026f, 0.030f, 0.044f, 0.78f},
+                            sel ? theme::withAlpha(pal.accent, 0.85f) : (hov ? theme::withAlpha(pal.accent, 0.52f) : pal.borderOuter), 1.0f);
+        gfx.drawRoundedRect(thRc, 8.f, {0.012f, 0.014f, 0.020f, 0.95f}, {0, 0, 0, 0}, 0.f);
+        if (ID2D1Bitmap1* th = lib.getOrLoadThumb(gfx.dc(), rec->fullPath)) gfx.drawBitmapFit(th, thRc, 8.f);
+
+        // Game tag top-left + Duration bottom-right
+        const auto gInfo = catalog::lookupByLabel(rec->gameFolder);
+        const Rgba gCol = catalog::rgbToRgba(gInfo.brandRgb, 1.f);
+        const float tagW = std::clamp(static_cast<float>(gInfo.displayName.size()) * 6.8f + 22.f, 48.f, 128.f);
+        gfx.drawRoundedRect({thRc.left + 6.f, thRc.top + 6.f, thRc.left + 6.f + tagW, thRc.top + 24.f}, 9.f, {0.02f, 0.024f, 0.036f, 0.84f}, theme::withAlpha(gCol, 0.45f), 0.8f);
+        gfx.setColor(gCol); gfx.dc()->FillEllipse(D2D1::Ellipse({thRc.left + 14.f, thRc.top + 15.f}, 3.f, 3.f), gfx.brush());
+        gfx.drawText(gInfo.displayName, {thRc.left + 21.f, thRc.top + 6.f, thRc.left + 4.f + tagW, thRc.top + 24.f}, 4, pal.textPrimary);
+
+        const D2D1_RECT_F durPill{thRc.right - 44.f, thRc.bottom - 22.f, thRc.right - 6.f, thRc.bottom - 5.f};
+        gfx.drawRoundedRect(durPill, 5.f, {0.015f, 0.018f, 0.026f, 0.86f}, {1, 1, 1, 0.14f}, 0.7f);
+        gfx.drawText(theme::fmtDuration(rec->durationSec), durPill, 4, pal.textPrimary, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+        if (rec->audioTracks > 1) {
+            const D2D1_RECT_F tPill{thRc.left + 6.f, thRc.bottom - 22.f, thRc.left + 32.f, thRc.bottom - 5.f};
+            gfx.drawRoundedRect(tPill, 5.f, theme::withAlpha(pal.accent, 0.24f), theme::withAlpha(pal.accent, 0.55f), 0.8f);
+            gfx.drawText(L"2T", tPill, 4, pal.accent, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+
+        // Hover quick actions: 1-click Fullscreen & safe Delete
+        bool handledSub = false;
+        if (hov) {
+            const D2D1_RECT_F fsBtn{thRc.right - 30.f, thRc.top + 6.f, thRc.right - 6.f, thRc.top + 30.f};
+            const D2D1_RECT_F delBtn{thRc.right - 58.f, thRc.top + 6.f, thRc.right - 34.f, thRc.top + 30.f};
+            if (w.iconButton(4000 + static_cast<int>(i) * 2, fsBtn, IconKind::Fullscreen, false)) { openClip(*rec, rt, player, true); handledSub = true; }
+            const bool armedDel = (rt.confirmDeletePath == rec->fullPath);
+            if (w.iconButton(4001 + static_cast<int>(i) * 2, delBtn, armedDel ? IconKind::Check : IconKind::Trash, armedDel)) {
+                handledSub = true;
+                if (armedDel) {
+                    if (player.currentPath() == rec->fullPath) player.close();
+                    if (lib.deleteClip(rec->fullPath)) { rt.confirmDeletePath.clear(); rt.toast = {L"Clip deleted", 1.8f, 1.8f}; res.refreshClipsClicked = true; }
+                } else { rt.confirmDeletePath = rec->fullPath; rt.toast = {L"Click check again to delete", 1.8f, 1.8f}; }
+            }
+        }
+        if (!handledSub && hov && w.clicked(cRc)) openClip(*rec, rt, player, cfg.clip.openClipsFullscreen);
+
+        // Card footer: title + date/res/size
+        gfx.drawText(rec->dateLabel + L"  ·  " + std::to_wstring(rec->height) + L"p", {cx + 8.f, cy + 144.f, cx + cardW - 68.f, cy + 163.f}, 3, pal.textPrimary);
+        gfx.drawText(theme::fmtBytes(rec->sizeBytes), {cx + cardW - 68.f, cy + 144.f, cx + cardW - 8.f, cy + 163.f}, 4, pal.textMuted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        gfx.drawText(rec->fileName, {cx + 8.f, cy + 164.f, cx + cardW - 8.f, cy + 181.f}, 4, theme::withAlpha(pal.textMuted, 0.78f));
     }
     gfx.dc()->PopAxisAlignedClip();
 
-    auto [vx0, vy0] = snap(0.14f, 70.f, -28.f);
-    const float vx = x + 252.f;
-    const D2D1_RECT_F videoRc = mv({vx, gy + 40.f, r, gy + 362.f}, vx0, vy0);
-    gfx.drawRoundedRect(videoRc, 9.f, {0.012f, 0.014f, 0.020f, 0.94f}, {1, 1, 1, 0.12f}, 1.0f);
-    if (ID2D1Bitmap1* frame = player.tickAndGetBitmap(gfx.dc())) gfx.drawBitmapFit(frame, videoRc, 9.f);
-    else gfx.drawText(filtered.empty() ? (L"No clips yet — press " + winenum::formatHotkey(cfg.clip.hotkey) + L" in game") : L"Click a clip to watch", videoRc, 2, pal.textMuted, DWRITE_TEXT_ALIGNMENT_CENTER);
-    if (w.clicked(videoRc) && player.isOpen()) player.togglePlay();
-    if (dblClick && w.hit(videoRc) && player.isOpen()) rt.playerFullscreen = true;
+    if (maxSc > 1.f) {
+        const float trackH = gridRc.bottom - gridRc.top;
+        const float thumbH = std::max(28.f, trackH * (trackH / contentH));
+        const float thumbY = gridRc.top + (trackH - thumbH) * (rt.clipsScroll / maxSc);
+        gfx.drawRoundedRect({gridRc.right - 4.5f, thumbY, gridRc.right - 1.f, thumbY + thumbH}, 2.f, {1, 1, 1, 0.24f}, {0, 0, 0, 0}, 0.f);
+    }
 
-    auto [px0, py0] = snap(0.20f, 52.f, 40.f);
-    drawPlayerControls(w, gfx, pal, mv({vx, gy + 371.f, r, gy + 434.f}, px0, py0), rt, lib, player, res, false);
-    gfx.drawText(rt.selectedClipPath.empty() ? L"" : std::filesystem::path(rt.selectedClipPath).filename().wstring(), mv({vx, gy + 441.f, r, card.bottom - 8.f}, px0, py0), 4, pal.textMuted);
+    wchar_t foot[128]{};
+    std::swprintf(foot, 128, L"%zu clip%s  ·  %s  ·  Click to edit, icon for fullscreen",
+                  filtered.size(), filtered.size() == 1 ? L"" : L"s", theme::fmtBytes(totalBytes).c_str());
+    gfx.drawText(foot, {x, card.bottom - 22.f, r, card.bottom - 5.f}, 4, pal.textMuted);
 }
+
 } // namespace snapback

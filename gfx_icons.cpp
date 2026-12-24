@@ -127,6 +127,37 @@ void GfxD2D::drawIcon(IconKind kind, D2D1_RECT_F box, Rgba col) {
             dc_->DrawLine({cx, cy - ry * 0.85f}, {cx, cy + ry * 0.85f}, brush_.Get(), sw);
             dc_->DrawLine({cx - rx * 0.75f, cy}, {cx + rx * 0.75f, cy}, brush_.Get(), sw);
             dc_->FillEllipse(D2D1::Ellipse({cx, cy}, rx * 0.24f, ry * 0.24f), brush_.Get()); break;
+        case IconKind::Volume:
+            dc_->DrawLine({cx - rx * 0.75f, cy - ry * 0.30f}, {cx - rx * 0.35f, cy - ry * 0.30f}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.75f, cy + ry * 0.30f}, {cx - rx * 0.35f, cy + ry * 0.30f}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.75f, cy - ry * 0.30f}, {cx - rx * 0.75f, cy + ry * 0.30f}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.35f, cy - ry * 0.30f}, {cx + rx * 0.12f, cy - ry * 0.72f}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.35f, cy + ry * 0.30f}, {cx + rx * 0.12f, cy + ry * 0.72f}, brush_.Get(), sw);
+            dc_->DrawLine({cx + rx * 0.12f, cy - ry * 0.72f}, {cx + rx * 0.12f, cy + ry * 0.72f}, brush_.Get(), sw);
+            dc_->DrawLine({cx + rx * 0.44f, cy - ry * 0.34f}, {cx + rx * 0.56f, cy}, brush_.Get(), sw);
+            dc_->DrawLine({cx + rx * 0.56f, cy}, {cx + rx * 0.44f, cy + ry * 0.34f}, brush_.Get(), sw);
+            dc_->DrawLine({cx + rx * 0.72f, cy - ry * 0.56f}, {cx + rx * 0.86f, cy}, brush_.Get(), sw);
+            dc_->DrawLine({cx + rx * 0.86f, cy}, {cx + rx * 0.72f, cy + ry * 0.56f}, brush_.Get(), sw); break;
+        case IconKind::Mute:
+            dc_->DrawLine({cx - rx * 0.75f, cy - ry * 0.30f}, {cx - rx * 0.35f, cy - ry * 0.30f}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.75f, cy + ry * 0.30f}, {cx - rx * 0.35f, cy + ry * 0.30f}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.75f, cy - ry * 0.30f}, {cx - rx * 0.75f, cy + ry * 0.30f}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.35f, cy - ry * 0.30f}, {cx + rx * 0.08f, cy - ry * 0.68f}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.35f, cy + ry * 0.30f}, {cx + rx * 0.08f, cy + ry * 0.68f}, brush_.Get(), sw);
+            dc_->DrawLine({cx + rx * 0.08f, cy - ry * 0.68f}, {cx + rx * 0.08f, cy + ry * 0.68f}, brush_.Get(), sw);
+            dc_->DrawLine({cx + rx * 0.36f, cy - ry * 0.36f}, {cx + rx * 0.84f, cy + ry * 0.36f}, brush_.Get(), sw);
+            dc_->DrawLine({cx + rx * 0.84f, cy - ry * 0.36f}, {cx + rx * 0.36f, cy + ry * 0.36f}, brush_.Get(), sw); break;
+        case IconKind::Back:
+            dc_->DrawLine({cx + rx * 0.55f, cy}, {cx - rx * 0.55f, cy}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.12f, cy - ry * 0.52f}, {cx - rx * 0.58f, cy}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.12f, cy + ry * 0.52f}, {cx - rx * 0.58f, cy}, brush_.Get(), sw); break;
+        case IconKind::Check:
+            dc_->DrawLine({cx - rx * 0.62f, cy + ry * 0.05f}, {cx - rx * 0.14f, cy + ry * 0.54f}, brush_.Get(), sw);
+            dc_->DrawLine({cx - rx * 0.14f, cy + ry * 0.54f}, {cx + rx * 0.68f, cy - ry * 0.52f}, brush_.Get(), sw); break;
+        case IconKind::Loop:
+            dc_->DrawRoundedRectangle(D2D1::RoundedRect({cx - rx * 0.72f, cy - ry * 0.48f, cx + rx * 0.72f, cy + ry * 0.48f}, 3.5f, 3.5f), brush_.Get(), sw);
+            dc_->DrawLine({cx + rx * 0.16f, cy - ry * 0.76f}, {cx + rx * 0.48f, cy - ry * 0.48f}, brush_.Get(), sw);
+            dc_->DrawLine({cx + rx * 0.16f, cy - ry * 0.20f}, {cx + rx * 0.48f, cy - ry * 0.48f}, brush_.Get(), sw); break;
     }
 }
 
