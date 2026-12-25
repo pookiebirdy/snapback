@@ -32,8 +32,8 @@
 RAM costs real money and games need all of it. Snapback shuts down its UI when minimized so it stays out of your way until you hit your hotkey.
 
 - **2.4 MB idle** — tears down its UI when minimized (`0.46 MB` working set / `2.38 MB` private commit, `0%` idle CPU).
-- **Hardware-accelerated capture & encoding** — async GPU H.264 / HEVC / AV1 encoding with double-buffered NV12 readback and 20-minute disk replay buffers.
-- **300+ games & apps recognized** — live window icons in the picker, automatic game detection (Fortnite, STRAFTAT, R.E.P.O., Among Us, Valorant, CS2, Minecraft, and more), and clean per-game folders.
+- **Zero-copy GPU capture & encoding** — zero DLL injection (100% anti-cheat safe), VRAM-only `VideoProcessor` NV12 -> `IMFDXGIDeviceManager` H.264 / HEVC / AV1 hardware encoding, hybrid WGC / DXGI exclusive-fullscreen failover, and 20-minute disk replay buffers.
+- **Automatic detection for every Steam, Epic, Xbox, Riot, GOG & Ubisoft game** — indexes your installed game libraries live + detects Unity/Unreal/Godot/Steamworks engines + 550+ curated built-in titles with real window logos and per-game folders.
 - **Native Direct2D Studio UI & Clip Editor** — DPI-aware resizable frameless window, responsive 16:9 gallery, draggable trim handles with clickable dual-track audio lanes, slow-mo/fast playback (`0.25x–2x`), async 10 MB share & WAV stems export, and fullscreen cinema playback.
 - **No tracking, no login, no ads** — everything stays local on your PC.
 

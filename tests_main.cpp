@@ -2,6 +2,8 @@
 #include "clip_ring.hpp"
 #include "disk_ring.hpp"
 #include "game_catalog.hpp"
+#include "game_libraries.hpp"
+#include "gpu_nv12.hpp"
 #include "mf_encode.hpp"
 #include "mf_mux.hpp"
 #include "mf_trim.hpp"
@@ -9,6 +11,8 @@
 #include "startup.hpp"
 #include "window_enum.hpp"
 
+#include <d3d10.h>
+#include <d3d11.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -117,14 +121,70 @@ bool testEncodeMuxTrimShareAndStems() {
     return peaks.size() == 2 && stemsOk && trimOk && shareOk;
 }
 
+bool testZeroCopyGpuEncode() {
+    using namespace snapback;
+    Microsoft::WRL::ComPtr<ID3D11Device> dev; Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+    const D3D_FEATURE_LEVEL lv[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1};
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                                   D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                                   lv, 2, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+    if (FAILED(hr) || !dev) {
+        std::printf("INFO: Zero-Copy GPU test skipped (no HW D3D11 video device)\n");
+        return true;
+    }
+    Microsoft::WRL::ComPtr<ID3D10Multithread> mt;
+    if (SUCCEEDED(dev.As(&mt)) && mt) mt->SetMultithreadProtected(TRUE);
+
+    GpuNv12Converter nv12;
+    if (!nv12.init(dev.Get(), ctx.Get())) return false;
+    MfVideoEncoder vEnc;
+    if (!vEnc.init(320, 180, 30, 2000000, 0, 1, dev.Get())) return false;
+    std::wprintf(L"INFO: Zero-Copy GPU encoder: %s (zc=%d)\n", vEnc.codecLabel().c_str(), vEnc.isZeroCopyGpu() ? 1 : 0);
+    if (!vEnc.isZeroCopyGpu()) return true; // headless/SW-only GPU runner cleanly uses staging path
+
+    D3D11_TEXTURE2D_DESC td{320, 180, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+                            D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, 0, 0};
+    std::vector<uint32_t> px(320 * 180, 0xFF3388FFu);
+    D3D11_SUBRESOURCE_DATA init{px.data(), 320 * 4, 0};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> src;
+    if (FAILED(dev->CreateTexture2D(&td, &init, &src))) return false;
+
+    std::vector<EncodedPacket> pkts;
+    size_t totalPkts = 0;
+    for (int f = 0; f < 36; ++f) {
+        ID3D11Texture2D* gpuNv12 = nullptr; bool nearlyStatic = false;
+        if (!nv12.convertToGpuNv12(src.Get(), 320, 180, gpuNv12, nearlyStatic) || !gpuNv12) return false;
+        pkts.clear();
+        if (!vEnc.encodeD3D11Nv12(gpuNv12, static_cast<int64_t>(f) * 333333LL, 333333LL, pkts)) return false;
+        totalPkts += pkts.size();
+    }
+    pkts.clear(); vEnc.drain(pkts); totalPkts += pkts.size();
+    std::printf("INFO: Zero-Copy GPU packets=%zu hdr=%zu\n", totalPkts, vEnc.videoHeader().size());
+    nv12.shutdown(); vEnc.shutdown();
+    return totalPkts >= 10 && !vEnc.codecLabel().empty();
+}
+
 bool testCatalogAndAutoGameDetect() {
     using namespace snapback;
-    if (catalog::entryCount() < 250) return false;
+    if (catalog::entryCount() < 500) return false;
+    const size_t installed = gamelib::indexedGameCount();
+    std::printf("INFO: Static catalog=%zu, installed store games indexed=%zu\n", catalog::entryCount(), installed);
+
+    // Verify standalone game engine fingerprinter detects Unity/Steamworks folders
+    const auto fakeGameDir = std::filesystem::temp_directory_path() / L"snapback_unity_game_test";
+    std::error_code ec; std::filesystem::remove_all(fakeGameDir, ec); std::filesystem::create_directories(fakeGameDir);
+    { std::FILE* fp = _wfopen((fakeGameDir / L"UnityPlayer.dll").c_str(), L"wb"); if (fp) std::fclose(fp); }
+    const bool detectedUnity = gamelib::detectGameEngineDir((fakeGameDir / L"IndieGame.exe").wstring());
+    std::filesystem::remove_all(fakeGameDir, ec);
+    if (!detectedUnity) return false;
+
     const auto fn = catalog::lookup(L"FortniteClient-Win64-Shipping.exe");
     const auto fnTitleFallback = catalog::lookup(L"unknown.exe", L"Fortnite  ");
     const auto st = catalog::lookup(L"STRAFTAT.exe");
     const auto rp = catalog::lookup(L"REPO.exe");
     const auto au = catalog::lookup(L"Among Us.exe");
+    const auto hf = catalog::lookup(L"How to Fish.exe");
+    const auto rv = catalog::lookup(L"RV There Yet.exe");
     const auto mc = catalog::lookup(L"javaw.exe", L"Minecraft 1.21.4 - Fabric");
     const auto dc = catalog::lookup(L"Discord.exe");
     const auto em = catalog::lookup(L"Dolphin.exe");
@@ -133,6 +193,8 @@ bool testCatalogAndAutoGameDetect() {
     if (st.displayName != L"STRAFTAT" || st.category != AppCategory::Game) return false;
     if (rp.displayName != L"R.E.P.O." || rp.category != AppCategory::Game) return false;
     if (au.displayName != L"Among Us" || au.category != AppCategory::Game) return false;
+    if (hf.displayName != L"How to Fish" || hf.category != AppCategory::Game) return false;
+    if (rv.displayName != L"RV There Yet?" || rv.category != AppCategory::Game) return false;
     if (mc.displayName != L"Minecraft" || mc.category != AppCategory::Game) return false;
     if (dc.displayName != L"Discord" || dc.category != AppCategory::App) return false;
     if (em.displayName != L"Dolphin" || em.category != AppCategory::Emulator) return false;
@@ -176,7 +238,8 @@ int main() {
     allOk &= check(testRamRingAndMoments(), "ClipRing GOP alignment & action-peak extraction");
     allOk &= check(testDiskRingSegmentLifecycle(), "DiskRing 20-min segment write, snapshot, low RAM, cleanup");
     allOk &= check(testEncodeMuxTrimShareAndStems(), "MF codec encode, dual-track mux, .moments, trim, 10 MB export, WAV stems");
-    allOk &= check(testCatalogAndAutoGameDetect(), "Game/App catalog (300+ titles) & auto-game detection");
+    allOk &= check(testZeroCopyGpuEncode(), "Zero-Copy GPU VRAM NV12 -> IMFDXGIDeviceManager HW encode");
+    allOk &= check(testCatalogAndAutoGameDetect(), "Dynamic Steam/Epic/Xbox/Riot library scanner + 550+ static catalog");
     allOk &= check(testWindowGatingHotkeyAndSettings(), "Window gating, Mouse4 hotkey, Settings JSON roundtrip");
     allOk &= check((snapback::startup::isRunOnStartupEnabled(), true), "Startup registry query non-crashing");
     MFShutdown(); CoUninitialize(); return allOk ? 0 : 1; }

@@ -1,6 +1,7 @@
 // window_enum.cpp — C++20, Windows 10/11 x64. PID-cached window enumerator, catalog matcher, hotkey poll.
 #include "window_enum.hpp"
 #include "game_catalog.hpp"
+#include "game_libraries.hpp"
 
 #include <dwmapi.h>
 #include <tlhelp32.h>
@@ -78,7 +79,7 @@ std::wstring queryExeViaToolhelp(DWORD pid) {
     return res;
 }
 
-struct PidInfo { std::wstring exePath, exeName, exeLow; };
+struct PidInfo { std::wstring exePath, exeName, exeLow; bool isEngineGame = false; };
 PidInfo resolvePid(DWORD pid) {
     static std::mutex m;
     static std::unordered_map<DWORD, PidInfo> cache;
@@ -86,7 +87,7 @@ PidInfo resolvePid(DWORD pid) {
         std::lock_guard<std::mutex> lk(m);
         if (auto it = cache.find(pid); it != cache.end()) return it->second;
     }
-    PidInfo info{L"", L"unknown.exe", L"unknown.exe"};
+    PidInfo info{L"", L"unknown.exe", L"unknown.exe", false};
     bool resolved = false;
     if (HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
         wchar_t path[MAX_PATH * 2]{}; DWORD sz = MAX_PATH * 2;
@@ -101,6 +102,7 @@ PidInfo resolvePid(DWORD pid) {
         const size_t sep = info.exePath.find_last_of(L"\\/");
         info.exeName = (sep == std::wstring::npos) ? info.exePath : info.exePath.substr(sep + 1);
         info.exeLow = lowerStr(info.exeName);
+        info.isEngineGame = gamelib::detectGameEngineDir(info.exePath);
     } else if (std::wstring th = queryExeViaToolhelp(pid); !th.empty()) {
         info.exeName = std::move(th);
         info.exeLow = lowerStr(info.exeName);
@@ -146,7 +148,17 @@ BOOL CALLBACK enumProc(HWND hwnd, LPARAM lp) {
     std::wstring title(static_cast<size_t>(tlen) + 1, L'\0');
     GetWindowTextW(hwnd, title.data(), tlen + 1); title.resize(static_cast<size_t>(tlen));
 
-    const auto info = catalog::lookup(pi.exeName, title);
+    auto info = catalog::lookup(pi.exeName, title);
+    if (!info.known && !pi.exePath.empty()) {
+        gamelib::InstalledGameMatch gm{};
+        if (gamelib::matchByExePath(pi.exePath, gm)) {
+            info = {gm.displayName, AppCategory::Game, gm.brandRgb, true};
+        } else if (pi.isEngineGame && info.category == AppCategory::Other) {
+            info.category = AppCategory::Game;
+            info.brandRgb = 0x38BDF8u;
+            info.known = true;
+        }
+    }
     const uint64_t hv = reinterpret_cast<uint64_t>(hwnd);
     const bool pin = containsStr(*ctx->pinned, pi.exeName);
     const bool sel = (std::find(ctx->selected->begin(), ctx->selected->end(), hv) != ctx->selected->end()) || pin;

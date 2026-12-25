@@ -58,7 +58,7 @@ void renderClipView(UiWidgets& w, GfxD2D& gfx, IconCache& icons, const theme::Pa
         ID2D1Bitmap1* aico = icons.getForWindow(gfx.dc(), *autoDetectedWin);
         items.push_back({aname, L"Auto-detected · " + autoDetectedWin->exeName, L"AUTO", aico, autoDetectedWin->brandRgb, autoDetectedWin->pinned});
     } else {
-        items.push_back({L"Auto — Known Games", L"Waiting for Fortnite, STRAFTAT, R.E.P.O., Among Us & 300+ games", L"AUTO", nullptr, 0x3B82F6, false});
+        items.push_back({L"Auto — Known Games", L"Auto-detects Steam, Epic, Xbox, Riot & all installed games", L"AUTO", nullptr, 0x3B82F6, false});
     }
     for (size_t i = 0; i < maxWins; ++i) {
         const auto& wn = wins[i];

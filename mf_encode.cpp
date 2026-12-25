@@ -28,14 +28,26 @@ GUID subtypeFor(VideoCodec c) { return (c == VideoCodec::Av1) ? MFVideoFormat_AV
 } // namespace
 
 bool MfVideoEncoder::init(uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrateBps,
-                          int codecPref, int qualityPreset) {
+                          int codecPref, int qualityPreset, ID3D11Device* d3dDev) {
     shutdown();
     width_ = width & ~1u; height_ = height & ~1u; fps_ = std::max(1u, fps); bitrateBps_ = bitrateBps;
 
-    auto configure = [&](const CodecChoice& cc) -> bool {
+    auto configure = [&](const CodecChoice& cc, bool tryZeroCopy) -> bool {
         if (!cc.mft) return false;
-        mft_ = cc.mft; codec_ = cc.codec; isHw_ = cc.hardware; isAsync_ = cc.isAsync; label_ = cc.label;
+        mft_ = cc.mft; codec_ = cc.codec; isHw_ = cc.hardware; isAsync_ = cc.isAsync; label_ = cc.label; zeroCopyGpu_ = false;
         if (isAsync_ && (FAILED(mft_.As(&eventGen_)) || !eventGen_)) return false;
+
+        if (tryZeroCopy && isHw_ && d3dDev) {
+            UINT resetTok = 0;
+            if (SUCCEEDED(MFCreateDXGIDeviceManager(&resetTok, &dxgiMgr_)) && dxgiMgr_ &&
+                SUCCEEDED(dxgiMgr_->ResetDevice(d3dDev, resetTok)) &&
+                SUCCEEDED(mft_->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, reinterpret_cast<ULONG_PTR>(dxgiMgr_.Get())))) {
+                zeroCopyGpu_ = true;
+                label_ = cc.label + L" · ZC";
+            } else {
+                dxgiMgr_.Reset();
+            }
+        }
 
         Microsoft::WRL::ComPtr<ICodecAPI> api;
         if (SUCCEEDED(mft_.As(&api))) {
@@ -86,9 +98,11 @@ bool MfVideoEncoder::init(uint32_t width, uint32_t height, uint32_t fps, uint32_
         return true;
     };
 
-    if (configure(selectVideoEncoder(codecPref, true))) return true;
+    if (d3dDev && configure(selectVideoEncoder(codecPref, true), true)) return true;
     shutdown();
-    return configure(selectVideoEncoder(3, false));
+    if (configure(selectVideoEncoder(codecPref, true), false)) return true;
+    shutdown();
+    return configure(selectVideoEncoder(3, false), false);
 }
 
 void MfVideoEncoder::extractHeader(const uint8_t* buf, size_t len, bool& hasIdr) {
@@ -168,27 +182,48 @@ void MfVideoEncoder::pumpAsyncEvents(std::vector<EncodedPacket>& outPackets, boo
     }
 }
 
-bool MfVideoEncoder::encodeNv12(const uint8_t* nv12Data, size_t byteCount, int64_t pts100ns, int64_t dur100ns,
-                                std::vector<EncodedPacket>& outPackets) {
-    if (!mft_ || !nv12Data) return false;
-    Microsoft::WRL::ComPtr<IMFSample> inSamp;
-    if (!makeSample(nv12Data, static_cast<DWORD>(byteCount), pts100ns, dur100ns, &inSamp)) return false;
-
+bool MfVideoEncoder::submitSample(IMFSample* inSamp, std::vector<EncodedPacket>& outPackets) {
+    if (!mft_ || !inSamp) return false;
     if (isAsync_) {
         pumpAsyncEvents(outPackets, pendingInputs_ <= 0, false);
         if (pendingInputs_ <= 0) return true;
-        const HRESULT hr = mft_->ProcessInput(0, inSamp.Get(), 0);
+        const HRESULT hr = mft_->ProcessInput(0, inSamp, 0);
         if (FAILED(hr)) return false;
         --pendingInputs_;
         pumpAsyncEvents(outPackets, false, false);
         return true;
     }
 
-    HRESULT hr = mft_->ProcessInput(0, inSamp.Get(), 0);
-    if (hr == MF_E_NOTACCEPTING) { pullSyncOutputs(outPackets); hr = mft_->ProcessInput(0, inSamp.Get(), 0); }
+    HRESULT hr = mft_->ProcessInput(0, inSamp, 0);
+    if (hr == MF_E_NOTACCEPTING) { pullSyncOutputs(outPackets); hr = mft_->ProcessInput(0, inSamp, 0); }
     if (FAILED(hr)) return false;
     pullSyncOutputs(outPackets);
     return true;
+}
+
+bool MfVideoEncoder::encodeD3D11Nv12(ID3D11Texture2D* nv12Tex, int64_t pts100ns, int64_t dur100ns,
+                                     std::vector<EncodedPacket>& outPackets) {
+    if (!mft_ || !nv12Tex || !zeroCopyGpu_) return false;
+    Microsoft::WRL::ComPtr<IMFMediaBuffer> mb;
+    if (FAILED(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), nv12Tex, 0, FALSE, &mb)) || !mb) return false;
+    Microsoft::WRL::ComPtr<IMF2DBuffer> buf2d;
+    DWORD len = width_ * height_ * 3 / 2;
+    if (SUCCEEDED(mb.As(&buf2d))) buf2d->GetContiguousLength(&len);
+    mb->SetCurrentLength(len);
+    Microsoft::WRL::ComPtr<IMFSample> inSamp;
+    if (FAILED(MFCreateSample(&inSamp)) || !inSamp) return false;
+    inSamp->AddBuffer(mb.Get());
+    inSamp->SetSampleTime(pts100ns);
+    inSamp->SetSampleDuration(dur100ns);
+    return submitSample(inSamp.Get(), outPackets);
+}
+
+bool MfVideoEncoder::encodeNv12(const uint8_t* nv12Data, size_t byteCount, int64_t pts100ns, int64_t dur100ns,
+                                std::vector<EncodedPacket>& outPackets) {
+    if (!mft_ || !nv12Data) return false;
+    Microsoft::WRL::ComPtr<IMFSample> inSamp;
+    if (!makeSample(nv12Data, static_cast<DWORD>(byteCount), pts100ns, dur100ns, &inSamp)) return false;
+    return submitSample(inSamp.Get(), outPackets);
 }
 
 void MfVideoEncoder::drain(std::vector<EncodedPacket>& outPackets) {
@@ -199,8 +234,8 @@ void MfVideoEncoder::drain(std::vector<EncodedPacket>& outPackets) {
 }
 
 void MfVideoEncoder::shutdown() {
-    outSampPool_.Reset(); outBufPool_.Reset(); eventGen_.Reset(); mft_.Reset();
-    header_.clear(); isAsync_ = false; pendingInputs_ = 0;
+    outSampPool_.Reset(); outBufPool_.Reset(); eventGen_.Reset(); mft_.Reset(); dxgiMgr_.Reset();
+    header_.clear(); isAsync_ = false; zeroCopyGpu_ = false; pendingInputs_ = 0;
 }
 
 } // namespace snapback

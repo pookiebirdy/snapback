@@ -17,10 +17,12 @@ public:
     ~WgcCapturer();
 
     bool start(ID3D11Device* d3dDev, HWND targetHwnd, bool captureCursor, bool hideBorder);
+    bool switchToDxgiFallback(ID3D11Device* d3dDev, HWND targetHwnd);
     bool pollLatestFrame(Microsoft::WRL::ComPtr<ID3D11Texture2D>& outTex, uint32_t& outW, uint32_t& outH);
     void stop();
     bool isAlive() const;
     bool isOccluded() const;
+    bool usingDxgi() const;
     HWND targetHwnd() const { return hwnd_; }
 
 private:

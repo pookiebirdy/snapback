@@ -7,6 +7,7 @@
 #include "window_enum.hpp"
 
 #include <d3d11.h>
+#include <d3d10.h>
 #include <mfapi.h>
 #include <psapi.h>
 #include <winrt/base.h>
@@ -47,7 +48,7 @@ void ClipEngine::workerMain() {
     uint64_t activeHwnd = 0, seenCfgGen = 0; uint32_t activeAudPid = 0, srcW = 0, srcH = 0, encW = 0, encH = 0;
     int activeFps = 0, activeBps = 0, activeDur = 0, activeCodec = -1, activeQual = -1;
     bool activeDisk = true, activeAudOn = false, activeProcOnly = false, activeMic = false, activeSep = false, activeHideBorder = true, hasFrame = false;
-    std::wstring activeMicId; ULONGLONG lastPoll = 0, lastMemPoll = 0, retryAfterMs = 0, retryBackoff = 300;
+    std::wstring activeMicId; ULONGLONG lastPoll = 0, lastMemPoll = 0, retryAfterMs = 0, retryBackoff = 300, lastFreshMs = 0, fgStallSinceMs = 0;
     int64_t activePts = 0, lastEncPts = -100000000LL, audPts = 0, micPts = 0; double wsMb = readProcessWsMb();
     size_t lastVHdrSz = 0, lastAHdrSz = 0;
     AppSettings cfg{}; std::vector<uint64_t> selHwnds; std::vector<WindowEntry> localWins;
@@ -108,8 +109,13 @@ void ClipEngine::workerMain() {
         if (IsIconic(tHwnd)) { waitHighRes(hiTimer, 1000000LL); continue; }
         if (!dev) {
             const D3D_FEATURE_LEVEL lv[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1};
-            D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, lv, 2, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
-            nv12.init(dev.Get(), ctx.Get());
+            D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, lv, 2, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+            if (!dev) D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, lv, 2, D3D11_SDK_VERSION, &dev, nullptr, &ctx);
+            if (dev) {
+                Microsoft::WRL::ComPtr<ID3D10Multithread> mt;
+                if (SUCCEEDED(dev.As(&mt)) && mt) mt->SetMultithreadProtected(TRUE);
+                nv12.init(dev.Get(), ctx.Get());
+            }
         }
         if (activeHwnd != target.hwndValue || activeHideBorder != cfg.clip.hideCaptureBorder || !wgc.isAlive()) {
             if (nowMs < retryAfterMs && activeHwnd == target.hwndValue) { waitHighRes(hiTimer, 600000LL); continue; }
@@ -118,6 +124,7 @@ void ClipEngine::workerMain() {
             if (wgc.start(dev.Get(), tHwnd, cfg.clip.captureCursor, cfg.clip.hideCaptureBorder)) {
                 activeHwnd = target.hwndValue; srcW = static_cast<uint32_t>(target.width); srcH = static_cast<uint32_t>(target.height);
                 activePts = audPts = micPts = 0; lastEncPts = -100000000LL; encW = encH = 0; retryBackoff = 300;
+                lastFreshMs = nowMs; fgStallSinceMs = 0;
                 lastTick = nextFrameDue = std::chrono::steady_clock::now();
             } else {
                 activeHwnd = target.hwndValue; retryAfterMs = nowMs + retryBackoff;
@@ -130,6 +137,17 @@ void ClipEngine::workerMain() {
         const int dur = std::clamp(cfg.clip.durationSec, 5, 1200);
         uint32_t tw = 0, th = 0; Microsoft::WRL::ComPtr<ID3D11Texture2D> fresh;
         const bool gotFresh = wgc.pollLatestFrame(fresh, tw, th);
+        // Hybrid Exclusive-Fullscreen failover: if WGC yields zero frames for >1.6s while game is foreground, switch to GPU DXGI Desktop Duplication
+        if (gotFresh) {
+            lastFreshMs = nowMs; fgStallSinceMs = 0;
+        } else if (!wgc.usingDxgi() && GetForegroundWindow() == tHwnd) {
+            if (fgStallSinceMs == 0) fgStallSinceMs = nowMs;
+            else if (nowMs - fgStallSinceMs >= 1600ULL && nowMs - lastFreshMs >= 1600ULL) {
+                if (wgc.switchToDxgiFallback(dev.Get(), tHwnd)) { lastFreshMs = nowMs; fgStallSinceMs = 0; }
+            }
+        } else {
+            fgStallSinceMs = 0;
+        }
         const auto nowTick = std::chrono::steady_clock::now();
         if (wgc.isOccluded()) {
             lastTick = nextFrameDue = nowTick;
@@ -156,7 +174,7 @@ void ClipEngine::workerMain() {
             activeCodec != cfg.clip.codecPref || activeQual != cfg.clip.qualityPreset || modeChanged) {
             encW = wantW; encH = wantH; activeFps = fps; activeBps = bps; activeDur = dur;
             activeCodec = cfg.clip.codecPref; activeQual = cfg.clip.qualityPreset; activeDisk = cfg.clip.useDiskRing;
-            vEnc.init(encW, encH, static_cast<uint32_t>(fps), static_cast<uint32_t>(bps), activeCodec, activeQual);
+            vEnc.init(encW, encH, static_cast<uint32_t>(fps), static_cast<uint32_t>(bps), activeCodec, activeQual, dev.Get());
             ramRing_.clear(); diskRing_.clear(); activePts = audPts = micPts = 0; lastEncPts = -100000000LL; lastVHdrSz = lastAHdrSz = 0;
             const size_t ramCap = std::clamp(static_cast<size_t>(dur + 3) * (static_cast<size_t>(bps) / 8ULL + 32768ULL), 12ULL << 20, 192ULL << 20);
             if (activeDisk) diskRing_.configure(dur + 2, 2ULL << 30, vEnc.codec(), encW, encH, static_cast<uint32_t>(fps), static_cast<uint32_t>(bps));
@@ -178,16 +196,35 @@ void ClipEngine::workerMain() {
         }
         const int64_t step100 = 10000000LL / fps; bool nearlyStatic = false;
         const bool needHeartbeat = (lastEncPts < 0) || ((activePts - lastEncPts) >= 2500000LL);
-        if (hasFrame && lastTex && (gotFresh || needHeartbeat) && nv12.convert(lastTex.Get(), encW, encH, nv12Buf, nearlyStatic)) {
-            const bool skipIdle = cfg.clip.adaptiveIdleSkip && nearlyStatic && !needHeartbeat;
-            if (!skipIdle) {
-                int64_t encPts = activePts;
-                if (lastEncPts >= 0 && encPts <= lastEncPts) encPts = lastEncPts + 10000LL;
-                const int64_t encDur = (lastEncPts >= 0) ? std::clamp<int64_t>(encPts - lastEncPts, step100, 5000000LL) : step100;
-                pkts.clear();
-                if (vEnc.encodeNv12(nv12Buf.data(), nv12Buf.size(), encPts, encDur, pkts)) {
-                    for (auto& p : pkts) activeDisk ? diskRing_.pushVideo(std::move(p)) : ramRing_.pushVideo(std::move(p));
-                    lastEncPts = encPts;
+        if (hasFrame && lastTex && (gotFresh || needHeartbeat)) {
+            int64_t encPts = activePts;
+            if (lastEncPts >= 0 && encPts <= lastEncPts) encPts = lastEncPts + 10000LL;
+            const int64_t encDur = (lastEncPts >= 0) ? std::clamp<int64_t>(encPts - lastEncPts, step100, 5000000LL) : step100;
+            bool encoded = false;
+            if (vEnc.isZeroCopyGpu()) {
+                ID3D11Texture2D* gpuNv12 = nullptr;
+                if (nv12.convertToGpuNv12(lastTex.Get(), encW, encH, gpuNv12, nearlyStatic)) {
+                    const bool skipIdle = cfg.clip.adaptiveIdleSkip && nearlyStatic && !needHeartbeat;
+                    if (skipIdle) { encoded = true; }
+                    else {
+                        pkts.clear();
+                        if (vEnc.encodeD3D11Nv12(gpuNv12, encPts, encDur, pkts)) {
+                            for (auto& p : pkts) activeDisk ? diskRing_.pushVideo(std::move(p)) : ramRing_.pushVideo(std::move(p));
+                            lastEncPts = encPts; encoded = true;
+                        } else {
+                            vEnc.disableZeroCopyGpu();
+                        }
+                    }
+                }
+            }
+            if (!encoded && nv12.convert(lastTex.Get(), encW, encH, nv12Buf, nearlyStatic)) {
+                const bool skipIdle = cfg.clip.adaptiveIdleSkip && nearlyStatic && !needHeartbeat;
+                if (!skipIdle) {
+                    pkts.clear();
+                    if (vEnc.encodeNv12(nv12Buf.data(), nv12Buf.size(), encPts, encDur, pkts)) {
+                        for (auto& p : pkts) activeDisk ? diskRing_.pushVideo(std::move(p)) : ramRing_.pushVideo(std::move(p));
+                        lastEncPts = encPts;
+                    }
                 }
             }
         }

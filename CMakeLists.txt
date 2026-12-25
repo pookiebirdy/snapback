@@ -10,6 +10,7 @@ set(SNAPBACK_CORE_SRCS
     settings.cpp
     startup.cpp
     game_catalog.cpp
+    game_libraries.cpp
     window_enum.cpp
     clip_ring.cpp
     disk_ring.cpp
@@ -56,6 +57,7 @@ set(SNAPBACK_HDRS
     startup.hpp
     game_catalog.hpp
     game_catalog_data.hpp
+    game_libraries.hpp
     icon_cache.hpp
     window_enum.hpp
     clip_ring.hpp

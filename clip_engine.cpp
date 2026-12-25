@@ -1,5 +1,6 @@
 // clip_engine.cpp — C++20, Windows 10/11 x64. Split-lock control API and fully async zero-stall clip save.
 #include "clip_engine.hpp"
+#include "game_libraries.hpp"
 #include "mf_mux.hpp"
 #include "mf_trim.hpp"
 
@@ -12,6 +13,7 @@ namespace snapback {
 
 void ClipEngine::start(const AppSettings& cfg) {
     stop();
+    gamelib::ensureScanned();
     { std::lock_guard<std::mutex> lk(cfgMtx_); cfg_ = cfg; }
     cfgGen_.fetch_add(1, std::memory_order_relaxed);
     stop_.store(false);
@@ -33,7 +35,7 @@ void ClipEngine::updateConfig(const AppSettings& cfg) {
     cfgGen_.fetch_add(1, std::memory_order_relaxed);
 }
 
-void ClipEngine::refreshWindowsNow() { forceWinRefresh_.store(true); }
+void ClipEngine::refreshWindowsNow() { gamelib::refreshAsync(); forceWinRefresh_.store(true); }
 
 void ClipEngine::selectOnlyWindow(uint64_t hwndValue) {
     std::lock_guard<std::mutex> lk(cfgMtx_);

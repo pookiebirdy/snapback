@@ -89,8 +89,18 @@ bool WgcCapturer::pollLatestFrame(Microsoft::WRL::ComPtr<ID3D11Texture2D>& outTe
     } catch (...) { return false; }
 }
 
+bool WgcCapturer::switchToDxgiFallback(ID3D11Device* d3dDev, HWND targetHwnd) {
+    if (!d3dDev || !IsWindow(targetHwnd)) return false;
+    stop();
+    if (!impl_->dxgi.start(d3dDev, targetHwnd)) return false;
+    impl_->useDxgi = true;
+    hwnd_ = targetHwnd;
+    return true;
+}
+
 bool WgcCapturer::isAlive() const { return impl_->useDxgi ? impl_->dxgi.isAlive() : (impl_->session != nullptr && !closed_.load() && IsWindow(hwnd_)); }
 bool WgcCapturer::isOccluded() const { return impl_->useDxgi && impl_->dxgi.isOccluded(); }
+bool WgcCapturer::usingDxgi() const { return impl_->useDxgi; }
 
 void WgcCapturer::stop() {
     impl_->dxgi.stop(); impl_->useDxgi = false;
