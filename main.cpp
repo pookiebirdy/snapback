@@ -278,6 +278,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
 
     AppRuntime rt{}; LARGE_INTEGER freq{}, tPrev{}, tNow{}; QueryPerformanceFrequency(&freq); QueryPerformanceCounter(&tPrev);
     ULONGLONG lastHkMs = 0, lastTelMs = 0, pendingSaveSinceMs = 0;
+    uint64_t seenWinGen = 0;
     bool running = true, hkWas = false, dirty = true, pendingSave = false, pendingEngPush = false;
     MSG msg{};
 
@@ -361,12 +362,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
             QueryPerformanceCounter(&tPrev); continue;
         }
         if (!bg || !ui) {
+            engine.setUiVisible(true);
+            if (!libScanned) { lib.scanFolderAsync(cfg.clip.outputFolder); libScanned = true; }
             if (!ensureUi(hwnd, wc.winW, wc.winH, wc.dpi, bg, ui)) { MsgWaitForMultipleObjects(0, nullptr, FALSE, 120, QS_ALLINPUT); continue; }
             dirty = true;
         }
         if (bg->isOccluded()) { MsgWaitForMultipleObjects(0, nullptr, FALSE, 120, QS_ALLINPUT); QueryPerformanceCounter(&tPrev); continue; }
 
         if (lib.pollUpdates() || ui->consumeAsyncReady() || player.consumeNewFrameFlag()) dirty = true;
+        if (const uint64_t wg = engine.windowsGeneration(); wg != seenWinGen) { seenWinGen = wg; dirty = true; }
         const ULONGLONG telCadence = rt.engine.capturing ? 350ULL : 1000ULL;
         if (nowMs - lastTelMs >= telCadence) {
             lastTelMs = nowMs;

@@ -121,6 +121,7 @@ bool testCatalogAndAutoGameDetect() {
     using namespace snapback;
     if (catalog::entryCount() < 250) return false;
     const auto fn = catalog::lookup(L"FortniteClient-Win64-Shipping.exe");
+    const auto fnTitleFallback = catalog::lookup(L"unknown.exe", L"Fortnite  ");
     const auto st = catalog::lookup(L"STRAFTAT.exe");
     const auto rp = catalog::lookup(L"REPO.exe");
     const auto au = catalog::lookup(L"Among Us.exe");
@@ -128,6 +129,7 @@ bool testCatalogAndAutoGameDetect() {
     const auto dc = catalog::lookup(L"Discord.exe");
     const auto em = catalog::lookup(L"Dolphin.exe");
     if (fn.displayName != L"Fortnite" || fn.category != AppCategory::Game) return false;
+    if (fnTitleFallback.displayName != L"Fortnite" || fnTitleFallback.category != AppCategory::Game) return false;
     if (st.displayName != L"STRAFTAT" || st.category != AppCategory::Game) return false;
     if (rp.displayName != L"R.E.P.O." || rp.category != AppCategory::Game) return false;
     if (au.displayName != L"Among Us" || au.category != AppCategory::Game) return false;

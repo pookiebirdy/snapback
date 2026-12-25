@@ -3,6 +3,7 @@
 #include "game_catalog.hpp"
 
 #include <dwmapi.h>
+#include <tlhelp32.h>
 #include <algorithm>
 #include <cwctype>
 #include <mutex>
@@ -10,6 +11,10 @@
 
 namespace snapback::winenum {
 namespace {
+
+struct NtUnicodeStr { USHORT length, maxLength; PWSTR buffer; };
+struct SystemPidInfo { HANDLE processId; NtUnicodeStr imageName; };
+using PfnNtQuerySystemInfo = LONG(NTAPI*)(ULONG, PVOID, ULONG, PULONG);
 
 std::wstring lowerStr(std::wstring s) { for (wchar_t& c : s) c = static_cast<wchar_t>(std::towlower(c)); return s; }
 bool containsStr(const std::vector<std::wstring>& v, const std::wstring& n) {
@@ -21,6 +26,58 @@ bool isShellExe(const std::wstring& e) {
            e == L"shellexperiencehost.exe" || e == L"searchhost.exe" || e == L"startmenuexperiencehost.exe";
 }
 
+std::wstring ntDeviceToDosPath(const std::wstring& ntPath) {
+    if (ntPath.empty() || ntPath[0] != L'\\') return ntPath;
+    wchar_t drives[512]{};
+    if (GetLogicalDriveStringsW(511, drives) == 0) return ntPath;
+    for (const wchar_t* d = drives; *d; d += std::wcslen(d) + 1) {
+        wchar_t letter[3] = {d[0], L':', L'\0'};
+        wchar_t dev[512]{};
+        if (QueryDosDeviceW(letter, dev, 511) > 0) {
+            const size_t dlen = std::wcslen(dev);
+            if (ntPath.size() > dlen && _wcsnicmp(ntPath.c_str(), dev, dlen) == 0 && ntPath[dlen] == L'\\') {
+                return std::wstring(letter) + ntPath.substr(dlen);
+            }
+        }
+    }
+    return ntPath;
+}
+
+bool queryPathViaNtSystemInfo(DWORD pid, std::wstring& outPath) {
+    static const PfnNtQuerySystemInfo pfn = []() -> PfnNtQuerySystemInfo {
+        if (HMODULE nt = GetModuleHandleW(L"ntdll.dll")) {
+            return reinterpret_cast<PfnNtQuerySystemInfo>(GetProcAddress(nt, "NtQuerySystemInformation"));
+        }
+        return nullptr;
+    }();
+    if (!pfn) return false;
+    wchar_t buf[1024]{};
+    SystemPidInfo spi{};
+    spi.processId = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(pid));
+    spi.imageName = {0, sizeof(buf) - sizeof(wchar_t), buf};
+    // SystemProcessIdInformation (0x58) works on EAC/BattlEye/protected PIDs without OpenProcess
+    if (pfn(0x58u, &spi, sizeof(spi), nullptr) >= 0 && spi.imageName.length > 0 && spi.imageName.buffer) {
+        std::wstring raw(spi.imageName.buffer, spi.imageName.length / sizeof(wchar_t));
+        outPath = ntDeviceToDosPath(raw);
+        return !outPath.empty();
+    }
+    return false;
+}
+
+std::wstring queryExeViaToolhelp(DWORD pid) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return {};
+    PROCESSENTRY32W pe{sizeof(pe)};
+    std::wstring res;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == pid) { res = pe.szExeFile; break; }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return res;
+}
+
 struct PidInfo { std::wstring exePath, exeName, exeLow; };
 PidInfo resolvePid(DWORD pid) {
     static std::mutex m;
@@ -30,19 +87,30 @@ PidInfo resolvePid(DWORD pid) {
         if (auto it = cache.find(pid); it != cache.end()) return it->second;
     }
     PidInfo info{L"", L"unknown.exe", L"unknown.exe"};
+    bool resolved = false;
     if (HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
         wchar_t path[MAX_PATH * 2]{}; DWORD sz = MAX_PATH * 2;
         if (QueryFullProcessImageNameW(hp, 0, path, &sz) && sz > 0) {
             info.exePath.assign(path, sz);
-            const size_t sep = info.exePath.find_last_of(L"\\/");
-            info.exeName = (sep == std::wstring::npos) ? info.exePath : info.exePath.substr(sep + 1);
-            info.exeLow = lowerStr(info.exeName);
+            resolved = true;
         }
         CloseHandle(hp);
     }
-    std::lock_guard<std::mutex> lk(m);
-    if (cache.size() >= 192) cache.clear();
-    cache[pid] = info;
+    if (!resolved) resolved = queryPathViaNtSystemInfo(pid, info.exePath);
+    if (resolved && !info.exePath.empty()) {
+        const size_t sep = info.exePath.find_last_of(L"\\/");
+        info.exeName = (sep == std::wstring::npos) ? info.exePath : info.exePath.substr(sep + 1);
+        info.exeLow = lowerStr(info.exeName);
+    } else if (std::wstring th = queryExeViaToolhelp(pid); !th.empty()) {
+        info.exeName = std::move(th);
+        info.exeLow = lowerStr(info.exeName);
+        resolved = true;
+    }
+    if (resolved) {
+        std::lock_guard<std::mutex> lk(m);
+        if (cache.size() >= 192) cache.clear();
+        cache[pid] = info;
+    }
     return info;
 }
 
@@ -63,7 +131,12 @@ BOOL CALLBACK enumProc(HWND hwnd, LPARAM lp) {
     DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
     if (pid == 0 || pid == ctx->selfPid) return TRUE;
     RECT rc{};
-    if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rc, sizeof(rc)))) GetWindowRect(hwnd, &rc);
+    if (IsIconic(hwnd)) {
+        WINDOWPLACEMENT wp{sizeof(wp)};
+        if (GetWindowPlacement(hwnd, &wp)) rc = wp.rcNormalPosition;
+    } else if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rc, sizeof(rc)))) {
+        GetWindowRect(hwnd, &rc);
+    }
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
     if (w < 240 || h < 160) return TRUE;
 

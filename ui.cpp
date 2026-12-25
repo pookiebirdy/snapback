@@ -29,8 +29,8 @@ void drawTitlebar(GfxD2D& gfx, UiWidgets& w, const theme::Palette& pal, const Ap
     if (w.iconButton(912, {winW - 42.f, 6.f, winW - 8.f, 34.f}, IconKind::Close, false, BtnStyle::Danger)) res.closeClicked = true;
 }
 
-void drawStudioRail(GfxD2D& gfx, UiWidgets& w, const theme::Palette& pal, const AppSettings& cfg, AppRuntime& rt,
-                    ClipPlayer& player, int clipCount, float railW, float winH, FrameResult& res) {
+void drawStudioRail(GfxD2D& gfx, UiWidgets& w, IconCache& icons, const theme::Palette& pal, const AppSettings& cfg, AppRuntime& rt,
+                    ClipPlayer& player, const std::vector<WindowEntry>& wins, int clipCount, float railW, float winH, FrameResult& res) {
     const bool compact = (railW < 120.f);
     gfx.drawRoundedRect({0.f, 40.f, railW, winH}, 0.f, pal.bgRail, {0, 0, 0, 0}, 0.f);
     const float divX = gfx.snapPx(railW - 0.5f) + 0.5f / gfx.dpiScale();
@@ -65,12 +65,25 @@ void drawStudioRail(GfxD2D& gfx, UiWidgets& w, const theme::Palette& pal, const 
     gfx.drawRoundedRect(dock, 9.f, pal.bgSurface, pal.borderSubtle, 1.0f);
     gfx.drawTopSheen(dock, 9.f, 0.05f);
 
-    gfx.setColor(dotCol);
-    gfx.dc()->FillEllipse(D2D1::Ellipse({dock.left + 14.f, dock.top + 17.f}, 4.f, 4.f), gfx.brush());
+    const WindowEntry* armedWin = nullptr;
+    if (tel.armed && tel.armedHwnd != 0) {
+        for (const auto& wn : wins) if (wn.hwndValue == tel.armedHwnd) { armedWin = &wn; break; }
+    }
+    ID2D1Bitmap1* dockIco = armedWin ? icons.getForWindow(gfx.dc(), *armedWin) : nullptr;
+    float nameLeft = dock.left + 24.f;
+    if (dockIco) {
+        gfx.dc()->DrawBitmap(dockIco, {dock.left + 10.f, dock.top + 8.f, dock.left + 28.f, dock.top + 26.f}, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        gfx.setColor(dotCol);
+        gfx.dc()->FillEllipse(D2D1::Ellipse({dock.left + 27.f, dock.top + 25.f}, 3.5f, 3.5f), gfx.brush());
+        nameLeft = dock.left + 35.f;
+    } else {
+        gfx.setColor(dotCol);
+        gfx.dc()->FillEllipse(D2D1::Ellipse({dock.left + 14.f, dock.top + 17.f}, 4.f, 4.f), gfx.brush());
+    }
     const std::wstring targetLbl = tel.armed
         ? (tel.armedDisplay.empty() ? theme::shortGameLabel(tel.armedExe) : tel.armedDisplay)
         : (cfg.clip.autoDetectGame ? L"Auto-detect" : L"Idle");
-    gfx.drawText(targetLbl, {dock.left + 24.f, dock.top + 7.f, dock.right - 10.f, dock.top + 27.f}, 2, pal.textPrimary);
+    gfx.drawText(targetLbl, {nameLeft, dock.top + 7.f, dock.right - 10.f, dock.top + 27.f}, 2, pal.textPrimary);
 
     wchar_t line1[96]{}, line2[96]{};
     const wchar_t* ringMode = tel.diskRingActive ? L"Disk" : L"RAM";
@@ -151,17 +164,17 @@ FrameResult UiController::render(SceneBg& bg, AppSettings& cfg, AppRuntime& rt, 
         gfx_.drawStudioBackdrop(w, h, pal, rt.engine.capturing, rt.clipPulse);
         drawTitlebar(gfx_, widgets_, pal, rt, w, res);
 
+        if (const uint64_t wg = engine.windowsGeneration(); wg != seenWinsGen_) {
+            cachedWins_ = engine.windowsSnapshot(); seenWinsGen_ = wg;
+        }
         const float railW = (w < 880.f) ? 62.f : 204.f;
-        drawStudioRail(gfx_, widgets_, pal, cfg, rt, player, static_cast<int>(lib.items().size()), railW, h, res);
+        drawStudioRail(gfx_, widgets_, icons_, pal, cfg, rt, player, cachedWins_, static_cast<int>(lib.items().size()), railW, h, res);
 
         rt.selectedWinDrop = inp.openDropdownId;
         const float fadeDy = (1.f - theme::easeOutCubic(rt.tabAnim)) * 6.f;
         const D2D1_RECT_F pane{railW + 20.f, 54.f + fadeDy, w - 20.f, h - 16.f + fadeDy};
 
         if (rt.activeTab == AppTab::Clip) {
-            if (const uint64_t wg = engine.windowsGeneration(); wg != seenWinsGen_) {
-                cachedWins_ = engine.windowsSnapshot(); seenWinsGen_ = wg;
-            }
             renderClipView(widgets_, gfx_, icons_, pal, pane, cfg, rt, engine, cachedWins_, inp.openDropdownId == 100, res);
         } else if (rt.activeTab == AppTab::Clips) {
             renderClipsView(widgets_, gfx_, pal, pane, cfg, rt, dblClick, lib, player, exporter, res);

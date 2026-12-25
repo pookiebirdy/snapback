@@ -102,6 +102,16 @@ CatalogInfo lookup(const std::wstring& exeNameOrPath, const std::wstring& window
     }
     if (const auto pr = matchPrefixRule(exeLow); pr.known) return pr;
 
+    if (!windowTitle.empty()) {
+        std::wstring tl = toLower(windowTitle);
+        while (!tl.empty() && std::iswspace(tl.front())) tl.erase(tl.begin());
+        while (!tl.empty() && std::iswspace(tl.back())) tl.pop_back();
+        if (auto it = idx.byLabel.find(tl); it != idx.byLabel.end()) {
+            const auto& e = detail::kEntries[it->second];
+            return {e.displayName, e.category, e.rgb, true};
+        }
+    }
+
     std::wstring fallback = theme::shortGameLabel(base);
     const bool looksGame = hasSub(exeLow, L"-win64-shipping") || hasSub(exeLow, L"-wingdk-shipping") ||
                            hasSub(exeLow, L"_eac") || hasSub(exeLow, L"_be.exe") || hasSub(exeLow, L"game");

@@ -38,20 +38,30 @@ void renderClipView(UiWidgets& w, GfxD2D& gfx, IconCache& icons, const theme::Pa
 
     int currentIdx = cfg.clip.autoDetectGame ? 1 : 0;
     const size_t maxWins = std::min<size_t>(wins.size(), 24);
+    const WindowEntry* autoDetectedWin = nullptr;
     for (size_t i = 0; i < maxWins; ++i) {
-        if (wins[i].selected || (!cfg.clip.autoDetectGame && tel.armed && wins[i].hwndValue == tel.armedHwnd)) {
+        if (!cfg.clip.autoDetectGame && (wins[i].selected || (tel.armed && wins[i].hwndValue == tel.armedHwnd))) {
             currentIdx = static_cast<int>(i + 2);
             break;
+        }
+        if (cfg.clip.autoDetectGame) {
+            if (tel.armed && wins[i].hwndValue == tel.armedHwnd) autoDetectedWin = &wins[i];
+            else if (!autoDetectedWin && (wins[i].category == AppCategory::Game || wins[i].category == AppCategory::Emulator)) autoDetectedWin = &wins[i];
         }
     }
 
     std::vector<DropItem> items;
     items.reserve(maxWins + 2);
     items.push_back({L"None (Idle)", L"Pause capture until you pick a game", L"", nullptr, 0x475569, false});
-    items.push_back({L"Auto — Known Games", L"Fortnite, STRAFTAT, R.E.P.O., Among Us & 300+ games", L"AUTO", nullptr, 0x3B82F6, false});
+    if (autoDetectedWin) {
+        const std::wstring aname = autoDetectedWin->displayName.empty() ? theme::shortGameLabel(autoDetectedWin->exeName) : autoDetectedWin->displayName;
+        ID2D1Bitmap1* aico = icons.getForWindow(gfx.dc(), *autoDetectedWin);
+        items.push_back({aname, L"Auto-detected · " + autoDetectedWin->exeName, L"AUTO", aico, autoDetectedWin->brandRgb, autoDetectedWin->pinned});
+    } else {
+        items.push_back({L"Auto — Known Games", L"Waiting for Fortnite, STRAFTAT, R.E.P.O., Among Us & 300+ games", L"AUTO", nullptr, 0x3B82F6, false});
+    }
     for (size_t i = 0; i < maxWins; ++i) {
         const auto& wn = wins[i];
-        // Only query icon cache for active item when closed, or all entries when dropdown is open!
         ID2D1Bitmap1* ico = (dropOpen || static_cast<int>(i + 2) == currentIdx) ? icons.getForWindow(gfx.dc(), wn) : nullptr;
         const std::wstring name = wn.displayName.empty() ? theme::shortGameLabel(wn.exeName) : wn.displayName;
         std::wstring sub = (wn.title == name) ? wn.exeName : wn.title;
@@ -72,11 +82,13 @@ void renderClipView(UiWidgets& w, GfxD2D& gfx, IconCache& icons, const theme::Pa
         }
     }
 
-    const bool canPin = (currentIdx >= 2 && static_cast<size_t>(currentIdx - 2) < maxWins);
-    const bool isPinned = canPin && wins[static_cast<size_t>(currentIdx - 2)].pinned;
+    const WindowEntry* pinTarget = (currentIdx >= 2 && static_cast<size_t>(currentIdx - 2) < maxWins)
+        ? &wins[static_cast<size_t>(currentIdx - 2)] : autoDetectedWin;
+    const bool canPin = (pinTarget != nullptr);
+    const bool isPinned = canPin && pinTarget->pinned;
     if (w.button(101, {sr - 126.f, rowY, sr - 46.f, rowY + 38.f}, isPinned ? L"Pinned" : L"Pin",
                  isPinned ? BtnStyle::Primary : BtnStyle::Secondary, canPin)) {
-        engine.toggleExePinned(wins[static_cast<size_t>(currentIdx - 2)].exeName, cfg); res.configDirty = true;
+        engine.toggleExePinned(pinTarget->exeName, cfg); res.configDirty = true;
     }
     if (w.iconButton(109, {sr - 38.f, rowY, sr, rowY + 38.f}, IconKind::Refresh, false, BtnStyle::Secondary)) {
         res.refreshWindowsClicked = true;
