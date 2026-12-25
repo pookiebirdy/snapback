@@ -43,15 +43,25 @@ bool exportTargetSizeMp4(const std::wstring& srcPath, const std::wstring& dstPat
     Microsoft::WRL::ComPtr<IMFSourceReader> reader;
     if (FAILED(MFCreateSourceReaderFromURL(srcPath.c_str(), rAttr.Get(), &reader))) return false;
 
-    DWORD srcVid = MAXDWORD, srcAud[2]{MAXDWORD, MAXDWORD}; int audCount = 0;
+    DWORD srcVid = MAXDWORD, srcAud[3]{MAXDWORD, MAXDWORD, MAXDWORD}; int audCount = 0;
     for (DWORD i = 0; i < 8; ++i) {
         Microsoft::WRL::ComPtr<IMFMediaType> mt; if (FAILED(reader->GetNativeMediaType(i, 0, &mt))) break;
         GUID maj{}; if (SUCCEEDED(mt->GetMajorType(&maj))) {
             if (maj == MFMediaType_Video && srcVid == MAXDWORD) srcVid = i;
-            else if (maj == MFMediaType_Audio && audCount < 2) srcAud[audCount++] = i;
+            else if (maj == MFMediaType_Audio && audCount < 3) srcAud[audCount++] = i;
         }
     }
     if (srcVid == MAXDWORD) return false;
+    reader->SetStreamSelection(srcVid, TRUE);
+    // For 3-track clips (Track 1=Mix, Track 2=Game, Track 3=Mic), export Track 1 (Mix) only for 10 MB Discord share!
+    if (audCount >= 3) {
+        reader->SetStreamSelection(srcAud[0], TRUE);
+        reader->SetStreamSelection(srcAud[1], FALSE);
+        reader->SetStreamSelection(srcAud[2], FALSE);
+        audCount = 1;
+    } else {
+        for (int k = 0; k < audCount; ++k) reader->SetStreamSelection(srcAud[k], TRUE);
+    }
 
     PROPVARIANT dv{}; double fullDur = 10.0;
     if (SUCCEEDED(reader->GetPresentationAttribute(static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &dv))) {

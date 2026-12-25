@@ -1,4 +1,4 @@
-// audio_loopback.hpp — C++20, Windows 10/11 x64. Resilient WASAPI loopback/mic with auto-failover & peak meters.
+// audio_loopback.hpp — C++20, Windows 10/11 x64. Resilient 7.1-aware WASAPI loopback/mic, 3-track Mix+Stems, peak meters.
 #pragma once
 
 #include <audioclient.h>
@@ -17,7 +17,9 @@ std::vector<MicDevice> enumerateMicDevices();
 class AudioCapturer {
 public:
     bool start(uint32_t targetPid, bool gameAudio, bool processOnly, bool captureMic, const std::wstring& micId = L"");
-    void drainPcm(std::vector<int16_t>& outMain, std::vector<int16_t>& outMic, bool separate, float gameVol, float micVol);
+    // Always fills outMix (Game + Mic blended for universal playback). When separate && game && mic, also fills isolated outGame & outMic.
+    void drainPcm(std::vector<int16_t>& outMix, std::vector<int16_t>& outGame, std::vector<int16_t>& outMic,
+                  bool separate, float gameVol, float micVol);
     void stop();
     bool usingProcessLoopback() const { return procLoopback_; }
     bool hasGameAudio() const { return gameCap_ != nullptr; }
@@ -31,15 +33,15 @@ private:
     bool initProcessLoopback(uint32_t pid);
     bool initEndpoint(int dataFlow, DWORD flags, const std::wstring& devId,
                       Microsoft::WRL::ComPtr<IAudioClient>& cli, Microsoft::WRL::ComPtr<IAudioCaptureClient>& cap,
-                      StreamFmt& outFmt);
+                      StreamFmt& outFmt, bool skipVirtualDefault = false, bool* outIsVirtual = nullptr);
     bool readClientFrames(IAudioCaptureClient* cap, const StreamFmt& fmt, std::vector<int16_t>& dst, bool& outInvalidated);
 
     Microsoft::WRL::ComPtr<IAudioClient> gameCli_, micCli_;
     Microsoft::WRL::ComPtr<IAudioCaptureClient> gameCap_, micCap_;
     StreamFmt gameFmt_{}, micFmt_{};
-    bool wantGame_ = false, wantMic_ = false, procLoopback_ = false, procSawSound_ = false;
+    bool wantGame_ = false, wantMic_ = false, procLoopback_ = false, procSawSound_ = false, micSawSound_ = false, triedMicFallback_ = false, micIsVirtual_ = false;
     std::wstring savedMicId_;
-    int procSilentTicks_ = 0;
+    int procSilentTicks_ = 0, micSilentTicks_ = 0;
     float gamePeak_ = 0.0f, micPeak_ = 0.0f;
     std::vector<int16_t> gameTmp_, micTmp_, gameAcc_, micAcc_;
 };

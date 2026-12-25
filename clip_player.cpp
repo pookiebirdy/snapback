@@ -16,13 +16,13 @@
 namespace snapback {
 namespace {
 
-void findStreams(IMFSourceReader* r, DWORD& vidIdx, DWORD audIdx[2], int& audCnt) {
-    vidIdx = MAXDWORD; audIdx[0] = audIdx[1] = MAXDWORD; audCnt = 0;
+void findStreams(IMFSourceReader* r, DWORD& vidIdx, DWORD audIdx[3], int& audCnt) {
+    vidIdx = MAXDWORD; audIdx[0] = audIdx[1] = audIdx[2] = MAXDWORD; audCnt = 0;
     for (DWORD i = 0; i < 8; ++i) {
         Microsoft::WRL::ComPtr<IMFMediaType> mt; if (FAILED(r->GetNativeMediaType(i, 0, &mt))) break;
         GUID maj{}; if (SUCCEEDED(mt->GetMajorType(&maj))) {
             if (maj == MFMediaType_Video && vidIdx == MAXDWORD) vidIdx = i;
-            else if (maj == MFMediaType_Audio && audCnt < 2) audIdx[audCnt++] = i;
+            else if (maj == MFMediaType_Audio && audCnt < 3) audIdx[audCnt++] = i;
         }
     }
 }
@@ -128,7 +128,7 @@ void ClipPlayer::playLoop(std::wstring filePath) {
     attr->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
     Microsoft::WRL::ComPtr<IMFSourceReader> reader;
     if (FAILED(MFCreateSourceReaderFromURL(filePath.c_str(), attr.Get(), &reader))) { open_.store(false); CoUninitialize(); return; }
-    DWORD vidIdx = MAXDWORD, audIdx[2]{MAXDWORD, MAXDWORD}; int audCnt = 0; findStreams(reader.Get(), vidIdx, audIdx, audCnt);
+    DWORD vidIdx = MAXDWORD, audIdx[3]{MAXDWORD, MAXDWORD, MAXDWORD}; int audCnt = 0; findStreams(reader.Get(), vidIdx, audIdx, audCnt);
     if (vidIdx == MAXDWORD) { open_.store(false); CoUninitialize(); return; }
 
     Microsoft::WRL::ComPtr<IMFMediaType> rgb, pcm, vCur;
@@ -149,6 +149,9 @@ void ClipPlayer::playLoop(std::wstring filePath) {
         pcm->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16); pcm->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000); pcm->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
         if (SUCCEEDED(reader->SetCurrentMediaType(audIdx[k], nullptr, pcm.Get()))) ++activeAudCnt;
     }
+    // Explicitly select all audio tracks (MF SourceReader only selects the first audio stream by default!)
+    reader->SetStreamSelection(vidIdx, TRUE);
+    for (int k = 0; k < activeAudCnt; ++k) reader->SetStreamSelection(audIdx[k], TRUE);
     audCount_.store(activeAudCnt);
     Microsoft::WRL::ComPtr<IAudioClient> aCli; Microsoft::WRL::ComPtr<IAudioRenderClient> aRen; UINT32 bufFrames = 0;
     if (activeAudCnt > 0) detail::openWasapiRender(aCli, aRen, bufFrames);
@@ -157,7 +160,7 @@ void ClipPlayer::playLoop(std::wstring filePath) {
     double mediaAnchor = 0.0, seekTarget = -1.0;
     float lastSpeed = speed_.load();
     int lastAudMode = audioMode_.load();
-    bool vidEof = false, audEof[2]{activeAudCnt < 1, activeAudCnt < 2}, forceOneFrame = false, audRunning = (aCli != nullptr);
+    bool vidEof = false, audEof[3]{activeAudCnt < 1, activeAudCnt < 2, activeAudCnt < 3}, forceOneFrame = false, audRunning = (aCli != nullptr);
     std::vector<int16_t> q[2], mix; std::vector<uint8_t> staging;
     int seekSkipCount = 0;
 
@@ -177,7 +180,7 @@ void ClipPlayer::playLoop(std::wstring filePath) {
             q[0].clear(); q[1].clear();
             posSec_.store(req); mediaAnchor = req; seekTarget = req; seekSkipCount = 0;
             clockAnchor = std::chrono::steady_clock::now();
-            vidEof = false; audEof[0] = activeAudCnt < 1; audEof[1] = activeAudCnt < 2;
+            vidEof = false; audEof[0] = activeAudCnt < 1; audEof[1] = activeAudCnt < 2; audEof[2] = activeAudCnt < 3;
             forceOneFrame = !playing_.load();
         }
 
@@ -193,10 +196,10 @@ void ClipPlayer::playLoop(std::wstring filePath) {
 
         DWORD strm = 0, fl = 0; LONGLONG ts = 0; Microsoft::WRL::ComPtr<IMFSample> samp;
         if (FAILED(reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_ANY_STREAM), 0, &strm, &fl, &ts, &samp))) break;
-        const int aSlot = (strm == audIdx[0]) ? 0 : ((strm == audIdx[1]) ? 1 : -1);
+        const int aSlot = (strm == audIdx[0]) ? 0 : ((strm == audIdx[1]) ? 1 : ((strm == audIdx[2]) ? 2 : -1));
         if (fl & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) {
             if (strm == vidIdx) vidEof = true; else if (aSlot >= 0) audEof[aSlot] = true; else break;
-            if (vidEof && (forceOneFrame || (audEof[0] && audEof[1]))) {
+            if (vidEof && (forceOneFrame || (audEof[0] && audEof[1] && audEof[2]))) {
                 forceOneFrame = false; seekTarget = -1.0;
                 if (loop_.load() && playing_.load()) seekReqSec_.store(rangeInSec_.load());
                 else playing_.store(false);
@@ -233,23 +236,30 @@ void ClipPlayer::playLoop(std::wstring filePath) {
                 if (loop_.load()) seekReqSec_.store(rIn); else playing_.store(false);
             }
         } else if (seekTarget < 0.0 && playing_.load() && aSlot >= 0 && aRen && std::abs(curSpeed - 1.0f) < 0.1f && len >= 4) {
-            const int mode = (activeAudCnt == 2) ? curMode : 1;
             const int16_t* s16 = reinterpret_cast<const int16_t*>(p); const size_t nS = len / 2;
-            if (activeAudCnt == 1 || mode != 0) {
-                if ((mode == 1 && aSlot == 0) || (mode == 2 && aSlot == 1))
+            if (activeAudCnt >= 3) {
+                // 3-track pro layout: slot 0 = Mix, slot 1 = Game, slot 2 = Mic (direct zero-drift playback!)
+                const int wantSlot = std::clamp(curMode, 0, 2);
+                if (aSlot == wantSlot)
                     detail::writeWasapiStereo(aCli.Get(), aRen.Get(), bufFrames, s16, static_cast<UINT32>(nS / 2), volume_.load(), stop_);
             } else {
-                q[aSlot].insert(q[aSlot].end(), s16, s16 + nS);
-                const size_t nMix = std::min(q[0].size(), q[1].size());
-                if (nMix >= 1920) {
-                    mix.resize(nMix);
-                    for (size_t i = 0; i < nMix; ++i) mix[i] = static_cast<int16_t>(std::clamp(static_cast<int>(q[0][i]) + q[1][i], -32768, 32767));
-                    detail::writeWasapiStereo(aCli.Get(), aRen.Get(), bufFrames, mix.data(), static_cast<UINT32>(nMix / 2), volume_.load(), stop_);
-                    q[0].erase(q[0].begin(), q[0].begin() + static_cast<ptrdiff_t>(nMix));
-                    q[1].erase(q[1].begin(), q[1].begin() + static_cast<ptrdiff_t>(nMix));
-                } else if ((audEof[1 - aSlot] && q[aSlot].size() >= 1920) || (q[1 - aSlot].empty() && q[aSlot].size() >= 9600)) {
-                    detail::writeWasapiStereo(aCli.Get(), aRen.Get(), bufFrames, q[aSlot].data(), static_cast<UINT32>(q[aSlot].size() / 2), volume_.load(), stop_);
-                    q[aSlot].clear();
+                const int mode = (activeAudCnt == 2) ? curMode : 1;
+                if (activeAudCnt == 1 || mode != 0) {
+                    if ((mode == 1 && aSlot == 0) || (mode == 2 && aSlot == 1))
+                        detail::writeWasapiStereo(aCli.Get(), aRen.Get(), bufFrames, s16, static_cast<UINT32>(nS / 2), volume_.load(), stop_);
+                } else {
+                    q[aSlot].insert(q[aSlot].end(), s16, s16 + nS);
+                    const size_t nMix = std::min(q[0].size(), q[1].size());
+                    if (nMix >= 1920) {
+                        mix.resize(nMix);
+                        for (size_t i = 0; i < nMix; ++i) mix[i] = static_cast<int16_t>(std::clamp(static_cast<int>(q[0][i]) + q[1][i], -32768, 32767));
+                        detail::writeWasapiStereo(aCli.Get(), aRen.Get(), bufFrames, mix.data(), static_cast<UINT32>(nMix / 2), volume_.load(), stop_);
+                        q[0].erase(q[0].begin(), q[0].begin() + static_cast<ptrdiff_t>(nMix));
+                        q[1].erase(q[1].begin(), q[1].begin() + static_cast<ptrdiff_t>(nMix));
+                    } else if ((audEof[1 - aSlot] && q[aSlot].size() >= 1920) || (q[1 - aSlot].empty() && q[aSlot].size() >= 9600)) {
+                        detail::writeWasapiStereo(aCli.Get(), aRen.Get(), bufFrames, q[aSlot].data(), static_cast<UINT32>(q[aSlot].size() / 2), volume_.load(), stop_);
+                        q[aSlot].clear();
+                    }
                 }
             }
         }

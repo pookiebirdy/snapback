@@ -27,8 +27,18 @@ namespace snapback {
 std::vector<MicDevice> enumerateMicDevices() {
     std::vector<MicDevice> out = {{L"", L"Default Microphone"}};
     Microsoft::WRL::ComPtr<IMMDeviceEnumerator> en; Microsoft::WRL::ComPtr<IMMDeviceCollection> col;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) ||
-        FAILED(en->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &col))) return out;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)))) return out;
+    Microsoft::WRL::ComPtr<IMMDevice> defDev;
+    if (SUCCEEDED(en->GetDefaultAudioEndpoint(eCapture, eConsole, &defDev)) && defDev) {
+        Microsoft::WRL::ComPtr<IPropertyStore> ps;
+        if (SUCCEEDED(defDev->OpenPropertyStore(STGM_READ, &ps)) && ps) {
+            PROPVARIANT pv{}; PropVariantInit(&pv);
+            if (SUCCEEDED(ps->GetValue(PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR && pv.pwszVal)
+                out[0].name = std::wstring(L"Default (") + pv.pwszVal + L")";
+            PropVariantClear(&pv);
+        }
+    }
+    if (FAILED(en->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &col))) return out;
     UINT count = 0; col->GetCount(&count);
     for (UINT i = 0; i < count && i < 12; ++i) {
         Microsoft::WRL::ComPtr<IMMDevice> dev; Microsoft::WRL::ComPtr<IPropertyStore> ps;
@@ -69,13 +79,15 @@ int exportAudioStemsWav(const std::wstring& mp4Path, double inSec, double outSec
     for (DWORD i = 0; i < 8; ++i) {
         Microsoft::WRL::ComPtr<IMFMediaType> mt, pcm; if (FAILED(reader->GetNativeMediaType(i, 0, &mt))) break;
         GUID maj{};
-        if (SUCCEEDED(mt->GetMajorType(&maj)) && maj == MFMediaType_Audio && audStreams.size() < 2) {
+        if (SUCCEEDED(mt->GetMajorType(&maj)) && maj == MFMediaType_Audio && audStreams.size() < 3) {
             MFCreateMediaType(&pcm); pcm->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio); pcm->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
             pcm->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16); pcm->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000); pcm->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
             if (SUCCEEDED(reader->SetCurrentMediaType(i, nullptr, pcm.Get()))) audStreams.push_back(i);
         }
     }
     if (audStreams.empty()) return 0;
+    // 3-track layout (Track 1=Mix, Track 2=Game, Track 3=Mic): export the 2 clean isolated stems (Game + Mic)
+    if (audStreams.size() == 3) audStreams.erase(audStreams.begin());
     for (DWORD i = 0; i < 8; ++i) reader->SetStreamSelection(i, FALSE);
     for (DWORD s : audStreams) reader->SetStreamSelection(s, TRUE);
 

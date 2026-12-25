@@ -39,21 +39,22 @@ void waitHighRes(HANDLE timer, int64_t wait100ns) {
 } // namespace
 
 void ClipEngine::workerMain() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     MFStartup(MF_VERSION);
     HANDLE hiTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     Microsoft::WRL::ComPtr<ID3D11Device> dev; Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
-    GpuNv12Converter nv12; WgcCapturer wgc; AudioCapturer aud; MfVideoEncoder vEnc; MfAudioEncoder aEnc, mEnc;
+    GpuNv12Converter nv12; WgcCapturer wgc; AudioCapturer aud; MfVideoEncoder vEnc; MfAudioEncoder aEnc, gEnc, mEnc;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> lastTex;
     uint64_t activeHwnd = 0, seenCfgGen = 0; uint32_t activeAudPid = 0, srcW = 0, srcH = 0, encW = 0, encH = 0;
     int activeFps = 0, activeBps = 0, activeDur = 0, activeCodec = -1, activeQual = -1;
     bool activeDisk = true, activeAudOn = false, activeProcOnly = false, activeMic = false, activeSep = false, activeHideBorder = true, hasFrame = false;
     std::wstring activeMicId; ULONGLONG lastPoll = 0, lastMemPoll = 0, retryAfterMs = 0, retryBackoff = 300, lastFreshMs = 0, fgStallSinceMs = 0;
-    int64_t activePts = 0, lastEncPts = -100000000LL, audPts = 0, micPts = 0; double wsMb = readProcessWsMb();
+    int64_t activePts = 0, lastEncPts = -100000000LL, audPts = 0, gamePts = 0, micPts = 0; double wsMb = readProcessWsMb();
     size_t lastVHdrSz = 0, lastAHdrSz = 0;
     AppSettings cfg{}; std::vector<uint64_t> selHwnds; std::vector<WindowEntry> localWins;
     auto lastTick = std::chrono::steady_clock::now(), nextFrameDue = lastTick;
-    std::vector<uint8_t> nv12Buf; std::vector<int16_t> pcmBuf, micBuf; std::vector<EncodedPacket> pkts;
+    std::vector<uint8_t> nv12Buf; std::vector<int16_t> pcmBuf, gameBuf, micBuf; std::vector<EncodedPacket> pkts;
 
     while (!stop_.load()) {
         if (const uint64_t g = cfgGen_.load(std::memory_order_relaxed); g != seenCfgGen) {
@@ -89,10 +90,10 @@ void ClipEngine::workerMain() {
         const bool hasTarget = winenum::pickTargetWindow(localWins, cfg.clip.onlySelectedWindows, cfg.clip.onlyWhenFocused, target, cfg.clip.autoDetectGame);
         if (!hasTarget) {
             if (activeHwnd != 0 || dev) {
-                wgc.stop(); aud.stop(); vEnc.shutdown(); aEnc.shutdown(); mEnc.shutdown(); nv12.shutdown();
+                wgc.stop(); aud.stop(); vEnc.shutdown(); aEnc.shutdown(); gEnc.shutdown(); mEnc.shutdown(); nv12.shutdown();
                 ramRing_.clear(); diskRing_.clear(); lastTex.Reset(); ctx.Reset(); dev.Reset(); activeHwnd = 0; activeAudPid = 0;
                 encW = encH = 0; activeDur = 0; activeCodec = -1; hasFrame = false; lastVHdrSz = lastAHdrSz = 0; retryBackoff = 300;
-                std::vector<uint8_t>().swap(nv12Buf); std::vector<int16_t>().swap(pcmBuf); std::vector<int16_t>().swap(micBuf); std::vector<EncodedPacket>().swap(pkts);
+                std::vector<uint8_t>().swap(nv12Buf); std::vector<int16_t>().swap(pcmBuf); std::vector<int16_t>().swap(gameBuf); std::vector<int16_t>().swap(micBuf); std::vector<EncodedPacket>().swap(pkts);
             }
             capturingActive_.store(false, std::memory_order_relaxed);
             {
@@ -123,7 +124,7 @@ void ClipEngine::workerMain() {
             activeHideBorder = cfg.clip.hideCaptureBorder;
             if (wgc.start(dev.Get(), tHwnd, cfg.clip.captureCursor, cfg.clip.hideCaptureBorder)) {
                 activeHwnd = target.hwndValue; srcW = static_cast<uint32_t>(target.width); srcH = static_cast<uint32_t>(target.height);
-                activePts = audPts = micPts = 0; lastEncPts = -100000000LL; encW = encH = 0; retryBackoff = 300;
+                activePts = audPts = gamePts = micPts = 0; lastEncPts = -100000000LL; encW = encH = 0; retryBackoff = 300;
                 lastFreshMs = nowMs; fgStallSinceMs = 0;
                 lastTick = nextFrameDue = std::chrono::steady_clock::now();
             } else {
@@ -151,7 +152,7 @@ void ClipEngine::workerMain() {
         const auto nowTick = std::chrono::steady_clock::now();
         if (wgc.isOccluded()) {
             lastTick = nextFrameDue = nowTick;
-            if (activeAudOn || activeMic) aud.drainPcm(pcmBuf, micBuf, activeSep, 0.f, 0.f);
+            if (activeAudOn || activeMic) aud.drainPcm(pcmBuf, gameBuf, micBuf, activeSep, 0.f, 0.f);
             const double bSec = activeDisk ? diskRing_.bufferedSeconds() : ramRing_.bufferedSeconds();
             const double rMb = (activeDisk ? diskRing_.ramBytes() : ramRing_.totalBytes()) / 1048576.0;
             {
@@ -175,7 +176,7 @@ void ClipEngine::workerMain() {
             encW = wantW; encH = wantH; activeFps = fps; activeBps = bps; activeDur = dur;
             activeCodec = cfg.clip.codecPref; activeQual = cfg.clip.qualityPreset; activeDisk = cfg.clip.useDiskRing;
             vEnc.init(encW, encH, static_cast<uint32_t>(fps), static_cast<uint32_t>(bps), activeCodec, activeQual, dev.Get());
-            ramRing_.clear(); diskRing_.clear(); activePts = audPts = micPts = 0; lastEncPts = -100000000LL; lastVHdrSz = lastAHdrSz = 0;
+            ramRing_.clear(); diskRing_.clear(); activePts = audPts = gamePts = micPts = 0; lastEncPts = -100000000LL; lastVHdrSz = lastAHdrSz = 0;
             const size_t ramCap = std::clamp(static_cast<size_t>(dur + 3) * (static_cast<size_t>(bps) / 8ULL + 32768ULL), 12ULL << 20, 192ULL << 20);
             if (activeDisk) diskRing_.configure(dur + 2, 2ULL << 30, vEnc.codec(), encW, encH, static_cast<uint32_t>(fps), static_cast<uint32_t>(bps));
             else ramRing_.configure(dur + 2, ramCap, vEnc.codec(), encW, encH, static_cast<uint32_t>(fps), static_cast<uint32_t>(bps));
@@ -190,8 +191,9 @@ void ClipEngine::workerMain() {
             activeMic = cfg.audio.captureMic; activeSep = cfg.audio.separateAudioTracks; activeMicId = cfg.audio.micDeviceId;
             if (activeAudOn || activeMic) {
                 aud.start(target.pid, activeAudOn, activeProcOnly, activeMic, activeMicId); aEnc.init(48000, 2, 24000);
-                if (activeSep && activeAudOn && aud.hasMic()) mEnc.init(48000, 2, 24000); else mEnc.shutdown();
-            } else { aud.stop(); aEnc.shutdown(); mEnc.shutdown(); }
+                if (activeSep && activeAudOn && aud.hasMic()) { gEnc.init(48000, 2, 24000); mEnc.init(48000, 2, 24000); }
+                else { gEnc.shutdown(); mEnc.shutdown(); }
+            } else { aud.stop(); aEnc.shutdown(); gEnc.shutdown(); mEnc.shutdown(); }
             lastAHdrSz = 0;
         }
         const int64_t step100 = 10000000LL / fps; bool nearlyStatic = false;
@@ -203,7 +205,7 @@ void ClipEngine::workerMain() {
             bool encoded = false;
             if (vEnc.isZeroCopyGpu()) {
                 ID3D11Texture2D* gpuNv12 = nullptr;
-                if (nv12.convertToGpuNv12(lastTex.Get(), encW, encH, gpuNv12, nearlyStatic)) {
+                if (nv12.convertToGpuNv12(lastTex.Get(), encW, encH, gpuNv12, nearlyStatic, cfg.clip.adaptiveIdleSkip)) {
                     const bool skipIdle = cfg.clip.adaptiveIdleSkip && nearlyStatic && !needHeartbeat;
                     if (skipIdle) { encoded = true; }
                     else {
@@ -229,13 +231,21 @@ void ClipEngine::workerMain() {
             }
         }
         if ((activeAudOn || activeMic) && hasFrame && lastEncPts >= 0) {
-            aud.drainPcm(pcmBuf, micBuf, activeSep, cfg.audio.gameVolume, cfg.audio.micVolume);
+            aud.drainPcm(pcmBuf, gameBuf, micBuf, activeSep, cfg.audio.gameVolume, cfg.audio.micVolume);
             if (!pcmBuf.empty()) {
                 if (activePts > audPts + 2000000LL) audPts = activePts;
                 pkts.clear();
                 if (aEnc.encodePcm(pcmBuf.data(), pcmBuf.size() / 2, audPts, pkts))
                     for (auto& p : pkts) activeDisk ? diskRing_.pushAudio(std::move(p)) : ramRing_.pushAudio(std::move(p));
                 audPts += static_cast<int64_t>(pcmBuf.size() / 2) * 10000000LL / 48000;
+            }
+            if (activeSep && !gameBuf.empty()) {
+                if (gEnc.asc().empty()) gEnc.init(48000, 2, 24000);
+                if (activePts > gamePts + 2000000LL) gamePts = activePts;
+                pkts.clear();
+                if (gEnc.encodePcm(gameBuf.data(), gameBuf.size() / 2, gamePts, pkts))
+                    for (auto& p : pkts) activeDisk ? diskRing_.pushGameAudio(std::move(p)) : ramRing_.pushGameAudio(std::move(p));
+                gamePts += static_cast<int64_t>(gameBuf.size() / 2) * 10000000LL / 48000;
             }
             if (activeSep && !micBuf.empty()) {
                 if (mEnc.asc().empty()) mEnc.init(48000, 2, 24000);
@@ -245,7 +255,7 @@ void ClipEngine::workerMain() {
                     for (auto& p : pkts) activeDisk ? diskRing_.pushMicAudio(std::move(p)) : ramRing_.pushMicAudio(std::move(p));
                 micPts += static_cast<int64_t>(micBuf.size() / 2) * 10000000LL / 48000;
             }
-        } else if (activeAudOn || activeMic) { aud.drainPcm(pcmBuf, micBuf, activeSep, 0.f, 0.f); }
+        } else if (activeAudOn || activeMic) { aud.drainPcm(pcmBuf, gameBuf, micBuf, activeSep, 0.f, 0.f); }
 
         if (vEnc.videoHeader().size() != lastVHdrSz || aEnc.asc().size() != lastAHdrSz) {
             lastVHdrSz = vEnc.videoHeader().size(); lastAHdrSz = aEnc.asc().size();
@@ -274,6 +284,6 @@ void ClipEngine::workerMain() {
         if (rem100 > 2000LL) waitHighRes(hiTimer, rem100);
     }
     if (hiTimer) CloseHandle(hiTimer);
-    wgc.stop(); aud.stop(); vEnc.shutdown(); aEnc.shutdown(); mEnc.shutdown(); nv12.shutdown(); MFShutdown(); winrt::uninit_apartment();
+    wgc.stop(); aud.stop(); vEnc.shutdown(); aEnc.shutdown(); gEnc.shutdown(); mEnc.shutdown(); nv12.shutdown(); MFShutdown(); winrt::uninit_apartment();
 }
 } // namespace snapback

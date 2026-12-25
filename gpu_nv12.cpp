@@ -156,7 +156,7 @@ bool GpuNv12Converter::ensureGpuNv12Pool(uint32_t srcW, uint32_t srcH, uint32_t 
         cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
         cd.InputWidth = srcW; cd.InputHeight = srcH;
         cd.OutputWidth = dstW; cd.OutputHeight = dstH;
-        cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_QUALITY;
+        cd.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
         if (SUCCEEDED(vidDev_->CreateVideoProcessorEnumerator(&cd, &vpEnum_)) && vpEnum_ &&
             SUCCEEDED(vidDev_->CreateVideoProcessor(vpEnum_.Get(), 0, &vp_)) && vp_) {
             D3D11_VIDEO_PROCESSOR_COLOR_SPACE inCs{}, outCs{};
@@ -190,7 +190,7 @@ bool GpuNv12Converter::ensureGpuNv12Pool(uint32_t srcW, uint32_t srcH, uint32_t 
 }
 
 bool GpuNv12Converter::convertToGpuNv12(ID3D11Texture2D* srcBgra, uint32_t dstW, uint32_t dstH,
-                                        ID3D11Texture2D*& outNv12Tex, bool& outNearlyStatic) {
+                                        ID3D11Texture2D*& outNv12Tex, bool& outNearlyStatic, bool runIdleProbe) {
     outNv12Tex = nullptr; outNearlyStatic = false;
     if (!dev_ || !ctx_ || !srcBgra) return false;
     dstW &= ~1u; dstH &= ~1u;
@@ -217,7 +217,7 @@ bool GpuNv12Converter::convertToGpuNv12(ID3D11Texture2D* srcBgra, uint32_t dstW,
         }
     }
 
-    ID3D11ShaderResourceView* activeSrv = bindSourceSrv(srcBgra, sd);
+    ID3D11ShaderResourceView* activeSrv = (!bltOk || runIdleProbe) ? bindSourceSrv(srcBgra, sd) : nullptr;
     if (!bltOk) {
         if (!activeSrv) return false;
         if (!nv12YRtv_[slot] || !nv12UvRtv_[slot]) {
@@ -238,7 +238,7 @@ bool GpuNv12Converter::convertToGpuNv12(ID3D11Texture2D* srcBgra, uint32_t dstW,
         ctx_->OMSetRenderTargets(1, nullRtv, nullptr); ctx_->PSSetShaderResources(0, 1, nullSrv);
     }
 
-    outNearlyStatic = updateMiniProbe(activeSrv);
+    outNearlyStatic = runIdleProbe ? updateMiniProbe(activeSrv) : false;
     outNv12Tex = nv12Pool_[slot].Get();
     return outNv12Tex != nullptr;
 }

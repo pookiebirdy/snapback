@@ -22,6 +22,7 @@ public:
     void setHeaders(std::vector<uint8_t> videoHeader, std::vector<uint8_t> aacConfig);
     void pushVideo(EncodedPacket pkt);
     void pushAudio(EncodedPacket pkt);
+    void pushGameAudio(EncodedPacket pkt);
     void pushMicAudio(EncodedPacket pkt);
     void clear();
 
@@ -36,9 +37,11 @@ private:
     void pruneLocked();
     void updateMetricsLocked();
     static bool writeGopFile(const std::wstring& path, const std::vector<EncodedPacket>& v,
-                             const std::vector<EncodedPacket>& a, const std::vector<EncodedPacket>& m);
+                             const std::vector<EncodedPacket>& a, const std::vector<EncodedPacket>& g,
+                             const std::vector<EncodedPacket>& m);
     static bool readGopFile(const std::wstring& path, std::vector<EncodedPacket>& v,
-                            std::vector<EncodedPacket>& a, std::vector<EncodedPacket>& m);
+                            std::vector<EncodedPacket>& a, std::vector<EncodedPacket>& g,
+                            std::vector<EncodedPacket>& m);
 
     mutable std::mutex mtx_;
     std::wstring tempDir_;
@@ -49,7 +52,7 @@ private:
     uint32_t width_ = 0, height_ = 0, fps_ = 60, bitrateBps_ = 10000000;
     uint64_t nextSeq_ = 1;
     std::vector<uint8_t> videoHeader_, aacConfig_;
-    std::vector<EncodedPacket> curV_, curA_, curM_;
+    std::vector<EncodedPacket> curV_, curA_, curG_, curM_;
     std::deque<GopMeta> gops_;
     size_t curRamBytes_ = 0, totalDiskBytes_ = 0;
     std::atomic<double> bufferedSec_{0.0};

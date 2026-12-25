@@ -51,7 +51,7 @@ void ClipRing::configure(int maxSeconds, size_t maxBytes, VideoCodec codec, uint
     maxSeconds_ = std::clamp(maxSeconds, 5, 1205);
     maxBytes_ = std::max<size_t>(maxBytes, 8ULL * 1024ULL * 1024ULL);
     if (codec != codec_ || w != width_ || h != height_ || fps != fps_) {
-        video_.clear(); audio_.clear(); micAudio_.clear(); totalBytes_ = 0;
+        video_.clear(); audio_.clear(); gameAudio_.clear(); micAudio_.clear(); totalBytes_ = 0;
     }
     codec_ = codec; width_ = w; height_ = h; fps_ = fps; bitrateBps_ = bitrateBps;
     pruneLocked();
@@ -69,11 +69,14 @@ void ClipRing::pushVideo(EncodedPacket pkt) {
 void ClipRing::pushAudio(EncodedPacket pkt) {
     std::lock_guard<std::mutex> lk(mtx_); totalBytes_ += pkt.data.size(); audio_.push_back(std::move(pkt)); pruneLocked();
 }
+void ClipRing::pushGameAudio(EncodedPacket pkt) {
+    std::lock_guard<std::mutex> lk(mtx_); totalBytes_ += pkt.data.size(); gameAudio_.push_back(std::move(pkt)); pruneLocked();
+}
 void ClipRing::pushMicAudio(EncodedPacket pkt) {
     std::lock_guard<std::mutex> lk(mtx_); totalBytes_ += pkt.data.size(); micAudio_.push_back(std::move(pkt)); pruneLocked();
 }
 void ClipRing::clear() {
-    std::lock_guard<std::mutex> lk(mtx_); video_.clear(); audio_.clear(); micAudio_.clear(); totalBytes_ = 0;
+    std::lock_guard<std::mutex> lk(mtx_); video_.clear(); audio_.clear(); gameAudio_.clear(); micAudio_.clear(); totalBytes_ = 0;
 }
 
 void ClipRing::pruneLocked() {
@@ -88,6 +91,7 @@ void ClipRing::pruneLocked() {
     }
     const int64_t vidStart = video_.front().pts100ns - 500000LL;
     while (!audio_.empty() && audio_.front().pts100ns < vidStart) { totalBytes_ -= audio_.front().data.size(); audio_.pop_front(); }
+    while (!gameAudio_.empty() && gameAudio_.front().pts100ns < vidStart) { totalBytes_ -= gameAudio_.front().data.size(); gameAudio_.pop_front(); }
     while (!micAudio_.empty() && micAudio_.front().pts100ns < vidStart) { totalBytes_ -= micAudio_.front().data.size(); micAudio_.pop_front(); }
 }
 
@@ -108,6 +112,7 @@ bool ClipRing::snapshotLastSeconds(int seconds, ClipSnapshot& out) const {
     out.videoHeader = videoHeader_; out.aacConfig = aacConfig_;
     for (size_t i = startIdx; i < video_.size(); ++i) out.video.push_back(video_[i]);
     for (const auto& ap : audio_) if (ap.pts100ns >= basePts - 250000LL && ap.pts100ns <= endPts + 250000LL) out.audio.push_back(ap);
+    for (const auto& gp : gameAudio_) if (gp.pts100ns >= basePts - 250000LL && gp.pts100ns <= endPts + 250000LL) out.gameAudio.push_back(gp);
     for (const auto& mp : micAudio_) if (mp.pts100ns >= basePts - 250000LL && mp.pts100ns <= endPts + 250000LL) out.micAudio.push_back(mp);
     out.momentPeaks = extractMomentsFromPackets(out.video);
     return !out.video.empty();

@@ -76,14 +76,14 @@ bool testDiskRingSegmentLifecycle() {
 bool testEncodeMuxTrimShareAndStems() {
     using namespace snapback;
     const uint32_t w = 320, h = 180, fps = 30;
-    MfVideoEncoder vEnc; MfAudioEncoder aEnc, mEnc;
-    if (!vEnc.init(w, h, fps, 2000000, 0, 1) || !aEnc.init(48000, 2, 24000) || !mEnc.init(48000, 2, 24000)) return false;
+    MfVideoEncoder vEnc; MfAudioEncoder aEnc, gEnc, mEnc;
+    if (!vEnc.init(w, h, fps, 2000000, 0, 1) || !aEnc.init(48000, 2, 24000) || !gEnc.init(48000, 2, 24000) || !mEnc.init(48000, 2, 24000)) return false;
     std::wprintf(L"INFO: Active encoder selected: %s\n", vEnc.codecLabel().c_str());
 
     ClipRing ring;
     ring.configure(30, 32ULL << 20, vEnc.codec(), w, h, fps, 2000000);
     std::vector<uint8_t> nv12(w * h * 3 / 2, 128);
-    std::vector<int16_t> pcm(1600 * 2, 0), mic(1600 * 2, 0);
+    std::vector<int16_t> mix(1600 * 2, 0), pcm(1600 * 2, 0), mic(1600 * 2, 0);
     std::vector<EncodedPacket> pkts;
     for (uint32_t f = 0; f < 60; ++f) {
         for (uint32_t y = 0; y < h; ++y) std::memset(nv12.data() + y * w, static_cast<int>((f * 5 + y) & 0xFF), w);
@@ -93,17 +93,20 @@ bool testEncodeMuxTrimShareAndStems() {
         for (size_t s = 0; s < 1600; ++s) {
             pcm[s * 2] = pcm[s * 2 + 1] = static_cast<int16_t>(std::sin((f * 1600 + s) * 0.05) * 3000.0);
             mic[s * 2] = mic[s * 2 + 1] = static_cast<int16_t>(std::cos((f * 1600 + s) * 0.03) * 2000.0);
+            mix[s * 2] = mix[s * 2 + 1] = static_cast<int16_t>(pcm[s * 2] + mic[s * 2]);
         }
-        pkts.clear(); if (aEnc.encodePcm(pcm.data(), 1600, pts, pkts)) for (auto& p : pkts) ring.pushAudio(std::move(p));
+        pkts.clear(); if (aEnc.encodePcm(mix.data(), 1600, pts, pkts)) for (auto& p : pkts) ring.pushAudio(std::move(p));
+        pkts.clear(); if (gEnc.encodePcm(pcm.data(), 1600, pts, pkts)) for (auto& p : pkts) ring.pushGameAudio(std::move(p));
         pkts.clear(); if (mEnc.encodePcm(mic.data(), 1600, pts, pkts)) for (auto& p : pkts) ring.pushMicAudio(std::move(p));
     }
     pkts.clear(); vEnc.drain(pkts); for (auto& p : pkts) ring.pushVideo(std::move(p));
     pkts.clear(); aEnc.drain(pkts); for (auto& p : pkts) ring.pushAudio(std::move(p));
+    pkts.clear(); gEnc.drain(pkts); for (auto& p : pkts) ring.pushGameAudio(std::move(p));
     pkts.clear(); mEnc.drain(pkts); for (auto& p : pkts) ring.pushMicAudio(std::move(p));
     ring.setHeaders(vEnc.videoHeader(), aEnc.asc());
 
     ClipSnapshot snap;
-    if (!ring.snapshotLastSeconds(5, snap) || snap.micAudio.empty()) return false;
+    if (!ring.snapshotLastSeconds(5, snap) || snap.gameAudio.empty() || snap.micAudio.empty()) return false;
     const auto tmpDir = std::filesystem::temp_directory_path() / L"snapback_mux_test";
     std::error_code ec; std::filesystem::remove_all(tmpDir, ec); std::filesystem::create_directories(tmpDir);
     const std::wstring mp4 = (tmpDir / L"roundtrip.mp4").wstring();
@@ -114,9 +117,10 @@ bool testEncodeMuxTrimShareAndStems() {
     const auto peaks = mux::loadMomentSidecar(mp4);
     const int stems = trim::exportAudioStemsWav(mp4);
     const bool trimOk = trim::trimMp4Clip(mp4, trimmed, 0.2, 1.4) && std::filesystem::exists(trimmed, ec);
+    const int trimStems = trimOk ? trim::exportAudioStemsWav(trimmed) : 0;
     const bool shareOk = trim::exportTargetSizeMp4(mp4, share10, 9.2, 0.2, 1.5) && std::filesystem::file_size(share10, ec) <= static_cast<uint64_t>(10ULL << 20);
-    const bool stemsOk = (stems == 2);
-    std::printf("INFO: sidecar=%zu stems=%d trim=%d share10=%d\n", peaks.size(), stems, trimOk ? 1 : 0, shareOk ? 1 : 0);
+    const bool stemsOk = (stems == 2 && trimStems == 2);
+    std::printf("INFO: sidecar=%zu stems=%d trimStems=%d trim=%d share10=%d\n", peaks.size(), stems, trimStems, trimOk ? 1 : 0, shareOk ? 1 : 0);
     std::filesystem::remove_all(tmpDir, ec);
     return peaks.size() == 2 && stemsOk && trimOk && shareOk;
 }

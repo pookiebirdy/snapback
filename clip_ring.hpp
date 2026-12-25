@@ -23,8 +23,9 @@ struct ClipSnapshot {
     std::vector<uint8_t> videoHeader; // SPS/PPS (or VPS+SPS+PPS for HEVC)
     std::vector<uint8_t> aacConfig;
     std::vector<EncodedPacket> video;
-    std::vector<EncodedPacket> audio;
-    std::vector<EncodedPacket> micAudio;
+    std::vector<EncodedPacket> audio;     // Track 1: Full Mix (Game+Mic) or single active audio
+    std::vector<EncodedPacket> gameAudio; // Track 2 (when split): Isolated Game stem
+    std::vector<EncodedPacket> micAudio;  // Track 3 (when split): Isolated Mic stem
     std::vector<float> momentPeaks;   // 0..1 high-action timestamps derived from GOP entropy
 };
 
@@ -36,6 +37,7 @@ public:
     void setHeaders(std::vector<uint8_t> videoHeader, std::vector<uint8_t> aacConfig);
     void pushVideo(EncodedPacket pkt);
     void pushAudio(EncodedPacket pkt);
+    void pushGameAudio(EncodedPacket pkt);
     void pushMicAudio(EncodedPacket pkt);
     void clear();
 
@@ -52,7 +54,7 @@ private:
     size_t maxBytes_ = 128ULL * 1024ULL * 1024ULL;
     uint32_t width_ = 0, height_ = 0, fps_ = 60, bitrateBps_ = 10000000;
     std::vector<uint8_t> videoHeader_, aacConfig_;
-    std::deque<EncodedPacket> video_, audio_, micAudio_;
+    std::deque<EncodedPacket> video_, audio_, gameAudio_, micAudio_;
     size_t totalBytes_ = 0;
 };
 

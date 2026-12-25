@@ -16,7 +16,7 @@ public:
     bool init(ID3D11Device* device, ID3D11DeviceContext* ctx);
     // True zero-copy path: converts srcBgra -> GPU DXGI_FORMAT_NV12 pool texture in VRAM (no full-frame PCIe readback).
     bool convertToGpuNv12(ID3D11Texture2D* srcBgra, uint32_t dstW, uint32_t dstH,
-                          ID3D11Texture2D*& outNv12Tex, bool& outNearlyStatic);
+                          ID3D11Texture2D*& outNv12Tex, bool& outNearlyStatic, bool runIdleProbe = false);
     // Double-buffered staging fallback for software or non-DXGI encoders.
     bool convert(ID3D11Texture2D* srcBgra, uint32_t dstW, uint32_t dstH,
                  std::vector<uint8_t>& outNv12, bool& outNearlyStatic);

@@ -164,7 +164,7 @@ void renderClipsView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_
         if (rec->audioTracks > 1) {
             const D2D1_RECT_F tPill{thRc.left + 6.f, thRc.bottom - 22.f, thRc.left + 32.f, thRc.bottom - 5.f};
             gfx.drawRoundedRect(tPill, 5.f, theme::withAlpha(pal.accent, 0.28f), theme::withAlpha(pal.accent, 0.65f), 0.9f);
-            gfx.drawText(L"2T", tPill, 6, pal.textPrimary, DWRITE_TEXT_ALIGNMENT_CENTER);
+            gfx.drawText(rec->audioTracks >= 3 ? L"3T" : L"2T", tPill, 6, pal.textPrimary, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
 
         bool handledSub = false;

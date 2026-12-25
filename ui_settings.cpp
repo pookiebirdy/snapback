@@ -105,7 +105,7 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_
     if (w.toggle(523, {x, y, r, y + 30.f}, L"Record Microphone", L"", cfg.audio.captureMic)) res.configDirty = true;
     y += 34.f;
     float mvF = cfg.audio.micVolume * 100.f;
-    if (w.slider(524, {x, y, r, y + 42.f}, L"Mic Volume", mvF, 0.f, 200.f, L"%", cfg.audio.captureMic)) { cfg.audio.micVolume = mvF / 100.f; res.configDirty = true; }
+    if (w.slider(524, {x, y, r, y + 42.f}, L"Mic Volume", mvF, 0.f, 250.f, L"%", cfg.audio.captureMic)) { cfg.audio.micVolume = mvF / 100.f; res.configDirty = true; }
     y += 46.f;
     gfx.drawRoundedRect({x, y, r, y + 4.f}, 2.f, pal.bgWell, {0, 0, 0, 0}, 0.f);
     if (rt.engine.micAudioPeak > 0.01f) gfx.drawRoundedRect({x, y, x + (r - x) * std::clamp(rt.engine.micAudioPeak, 0.f, 1.f), y + 4.f}, 2.f, pal.accent, {0, 0, 0, 0}, 0.f);

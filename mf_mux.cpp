@@ -102,24 +102,31 @@ bool saveSnapshotToMp4(const ClipSnapshot& snap, const std::wstring& outPath) {
         t->SetBlob(MF_MT_USER_DATA, snap.aacConfig.data(), static_cast<UINT32>(snap.aacConfig.size()));
         return SUCCEEDED(writer->AddStream(t.Get(), &outIdx)) && SUCCEEDED(writer->SetInputMediaType(outIdx, t.Get(), nullptr));
     };
-    bool hasAud = !snap.audio.empty() && !snap.aacConfig.empty(), hasMic = !snap.micAudio.empty() && !snap.aacConfig.empty();
-    DWORD audIdx = 0, micIdx = 0;
+    bool hasAud = !snap.audio.empty() && !snap.aacConfig.empty();
+    bool hasGame = !snap.gameAudio.empty() && !snap.aacConfig.empty();
+    bool hasMic = !snap.micAudio.empty() && !snap.aacConfig.empty();
+    DWORD audIdx = 0, gameIdx = 0, micIdx = 0;
     if (hasAud && !addAac(audIdx)) hasAud = false;
+    if (hasGame && !addAac(gameIdx)) hasGame = false;
     if (hasMic && !addAac(micIdx)) hasMic = false;
     if (FAILED(writer->BeginWriting())) return false;
 
     const int64_t basePts = snap.video.front().pts100ns;
     const int64_t vidEnd = std::max<int64_t>(0, snap.video.back().pts100ns - basePts + std::max<int64_t>(snap.video.back().dur100ns, 10000LL));
-    size_t vi = 0, ai = 0, mi = 0;
-    while (vi < snap.video.size() || (hasAud && ai < snap.audio.size()) || (hasMic && mi < snap.micAudio.size())) {
+    size_t vi = 0, ai = 0, gi = 0, mi = 0;
+    while (vi < snap.video.size() || (hasAud && ai < snap.audio.size()) || (hasGame && gi < snap.gameAudio.size()) || (hasMic && mi < snap.micAudio.size())) {
         while (hasAud && ai < snap.audio.size() && (snap.audio[ai].pts100ns - basePts) > vidEnd + 50000LL) ai = snap.audio.size();
+        while (hasGame && gi < snap.gameAudio.size() && (snap.gameAudio[gi].pts100ns - basePts) > vidEnd + 50000LL) gi = snap.gameAudio.size();
         while (hasMic && mi < snap.micAudio.size() && (snap.micAudio[mi].pts100ns - basePts) > vidEnd + 50000LL) mi = snap.micAudio.size();
         const int64_t vP = (vi < snap.video.size()) ? std::max<int64_t>(0, snap.video[vi].pts100ns - basePts) : INT64_MAX;
         const int64_t aP = (hasAud && ai < snap.audio.size()) ? std::max<int64_t>(0, snap.audio[ai].pts100ns - basePts) : INT64_MAX;
+        const int64_t gP = (hasGame && gi < snap.gameAudio.size()) ? std::max<int64_t>(0, snap.gameAudio[gi].pts100ns - basePts) : INT64_MAX;
         const int64_t mP = (hasMic && mi < snap.micAudio.size()) ? std::max<int64_t>(0, snap.micAudio[mi].pts100ns - basePts) : INT64_MAX;
-        if (vP == INT64_MAX && aP == INT64_MAX && mP == INT64_MAX) break;
-        if (vP <= aP && vP <= mP) writePacketSample(writer.Get(), vidIdx, snap.video[vi++], vP, true);
-        else if (aP <= mP) writePacketSample(writer.Get(), audIdx, snap.audio[ai++], aP, false);
+        const int64_t mn = std::min({vP, aP, gP, mP});
+        if (mn == INT64_MAX) break;
+        if (vP == mn) writePacketSample(writer.Get(), vidIdx, snap.video[vi++], vP, true);
+        else if (aP == mn) writePacketSample(writer.Get(), audIdx, snap.audio[ai++], aP, false);
+        else if (gP == mn) writePacketSample(writer.Get(), gameIdx, snap.gameAudio[gi++], gP, false);
         else writePacketSample(writer.Get(), micIdx, snap.micAudio[mi++], mP, false);
     }
     const bool ok = SUCCEEDED(writer->Finalize());
