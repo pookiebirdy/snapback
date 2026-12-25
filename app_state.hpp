@@ -23,11 +23,11 @@ struct ClipConfig {
     int durationPreset = 1;     // 0=15s, 1=30s, 2=60s, 3=5m, 4=Custom
     int fps = 60;               // 30 or 60
     int resPreset = 1;          // 0=Native, 1=1080p, 2=720p
-    int bitrateMbps = 10;       // VBR target/peak cap 4..50 Mbps
+    int bitrateMbps = 20;       // VBR target/peak cap 6..60 Mbps
     int codecPref = 0;          // 0=Auto(AV1>HEVC>H264), 1=AV1, 2=HEVC, 3=H264
-    int qualityPreset = 1;      // 0=Compact(68), 1=Balanced(76), 2=Crisp(85)
+    int qualityPreset = 2;      // 0=Compact(76), 1=Balanced(86), 2=Crisp(94)
     bool useDiskRing = true;    // Disk-backed GOP ring keeps RAM low at long durations
-    bool adaptiveIdleSkip = true; // Throttle unchanged menus/loading frames to shrink MP4
+    bool adaptiveIdleSkip = false; // Opt-in throttle for static menus; off by default for locked 60fps
     HotkeyBind hotkey{};
     bool onlySelectedWindows = true;
     bool autoDetectGame = false;
@@ -44,7 +44,7 @@ struct ClipConfig {
 
 struct AudioConfig {
     bool captureGameAudio = true;
-    bool processLoopbackOnly = true;
+    bool processLoopbackOnly = false;
     bool captureMic = false;
     bool separateAudioTracks = false;
     float gameVolume = 1.0f;
@@ -103,12 +103,13 @@ struct ClipRecord {
 struct ToastState { std::wstring text; float timer = 0.0f, duration = 2.4f; };
 
 struct EngineTelemetry {
-    bool capturing = false, armed = false, pausedOccluded = false, usingProcessAudio = false, diskRingActive = false;
+    bool capturing = false, armed = false, pausedOccluded = false, usingProcessAudio = false, diskRingActive = false, hasMicActive = false;
     uint64_t armedHwnd = 0;
     uint32_t armedPid = 0;
     std::wstring armedTitle = L"No window selected", armedExe, armedDisplay, statusLine = L"Idle";
     std::wstring codecLabel = L"Auto";
     double bufferedSec = 0.0, ringMegabytes = 0.0, processWsMb = 0.0, lastClipSaveMs = 0.0;
+    float gameAudioPeak = 0.0f, micAudioPeak = 0.0f;
     uint64_t clipsSaved = 0;
     uint32_t encodeW = 0, encodeH = 0;
 };

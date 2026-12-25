@@ -69,7 +69,7 @@ private:
     Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> target_;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush_;
-    Microsoft::WRL::ComPtr<ID2D1BitmapBrush> bmpBrush_;
+    Microsoft::WRL::ComPtr<ID2D1BitmapBrush1> bmpBrush_;
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> topWashBrush_;
     Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> ambientBrush_;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> roundStroke_;

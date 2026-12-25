@@ -1,4 +1,4 @@
-// audio_loopback.hpp — C++20, Windows 10/11 x64. WASAPI loopback, mic selection, aligned split/mixed PCM.
+// audio_loopback.hpp — C++20, Windows 10/11 x64. Resilient WASAPI loopback/mic with auto-failover & peak meters.
 #pragma once
 
 #include <audioclient.h>
@@ -20,17 +20,27 @@ public:
     void drainPcm(std::vector<int16_t>& outMain, std::vector<int16_t>& outMic, bool separate, float gameVol, float micVol);
     void stop();
     bool usingProcessLoopback() const { return procLoopback_; }
+    bool hasGameAudio() const { return gameCap_ != nullptr; }
     bool hasMic() const { return micCap_ != nullptr; }
+    float gamePeak() const { return gamePeak_; }
+    float micPeak() const { return micPeak_; }
 
 private:
-    bool initProcessLoopback(uint32_t pid, const WAVEFORMATEX& wfx);
-    bool initEndpoint(int dataFlow, DWORD flags, const std::wstring& devId, const WAVEFORMATEX& wfx,
-                      Microsoft::WRL::ComPtr<IAudioClient>& cli, Microsoft::WRL::ComPtr<IAudioCaptureClient>& cap);
-    void readClientFrames(IAudioCaptureClient* cap, std::vector<int16_t>& dst);
+    struct StreamFmt { uint32_t rate = 48000; uint16_t channels = 2; uint16_t bits = 16; bool isFloat = false; };
+
+    bool initProcessLoopback(uint32_t pid);
+    bool initEndpoint(int dataFlow, DWORD flags, const std::wstring& devId,
+                      Microsoft::WRL::ComPtr<IAudioClient>& cli, Microsoft::WRL::ComPtr<IAudioCaptureClient>& cap,
+                      StreamFmt& outFmt);
+    bool readClientFrames(IAudioCaptureClient* cap, const StreamFmt& fmt, std::vector<int16_t>& dst, bool& outInvalidated);
 
     Microsoft::WRL::ComPtr<IAudioClient> gameCli_, micCli_;
     Microsoft::WRL::ComPtr<IAudioCaptureClient> gameCap_, micCap_;
-    bool procLoopback_ = false;
+    StreamFmt gameFmt_{}, micFmt_{};
+    bool wantGame_ = false, wantMic_ = false, procLoopback_ = false, procSawSound_ = false;
+    std::wstring savedMicId_;
+    int procSilentTicks_ = 0;
+    float gamePeak_ = 0.0f, micPeak_ = 0.0f;
     std::vector<int16_t> gameTmp_, micTmp_, gameAcc_, micAcc_;
 };
 

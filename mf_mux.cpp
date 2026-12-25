@@ -81,7 +81,11 @@ bool saveSnapshotToMp4(const ClipSnapshot& snap, const std::wstring& outPath) {
     Microsoft::WRL::ComPtr<IMFMediaType> vidType; MFCreateMediaType(&vidType);
     vidType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video); vidType->SetGUID(MF_MT_SUBTYPE, subtypeFor(snap.codec));
     vidType->SetUINT32(MF_MT_AVG_BITRATE, snap.bitrateBps); vidType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    if (snap.codec == VideoCodec::H264) vidType->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
+    vidType->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+    vidType->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+    vidType->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
+    vidType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+    if (snap.codec == VideoCodec::H264) vidType->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
     MFSetAttributeSize(vidType.Get(), MF_MT_FRAME_SIZE, snap.width, snap.height);
     MFSetAttributeRatio(vidType.Get(), MF_MT_FRAME_RATE, snap.fps, 1); MFSetAttributeRatio(vidType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     vidType->SetBlob(MF_MT_MPEG_SEQUENCE_HEADER, snap.videoHeader.data(), static_cast<UINT32>(snap.videoHeader.size()));

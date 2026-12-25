@@ -247,7 +247,7 @@ void ClipPlayer::playLoop(std::wstring filePath) {
                     detail::writeWasapiStereo(aCli.Get(), aRen.Get(), bufFrames, mix.data(), static_cast<UINT32>(nMix / 2), volume_.load(), stop_);
                     q[0].erase(q[0].begin(), q[0].begin() + static_cast<ptrdiff_t>(nMix));
                     q[1].erase(q[1].begin(), q[1].begin() + static_cast<ptrdiff_t>(nMix));
-                } else if (audEof[1 - aSlot] && q[aSlot].size() >= 1920) {
+                } else if ((audEof[1 - aSlot] && q[aSlot].size() >= 1920) || (q[1 - aSlot].empty() && q[aSlot].size() >= 9600)) {
                     detail::writeWasapiStereo(aCli.Get(), aRen.Get(), bufFrames, q[aSlot].data(), static_cast<UINT32>(q[aSlot].size() / 2), volume_.load(), stop_);
                     q[aSlot].clear();
                 }

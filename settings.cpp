@@ -95,7 +95,7 @@ bool load(AppSettings& cfg) {
     rB(j, "st_mtray", cfg.startup.minimizeToTray); rB(j, "st_ctray", cfg.startup.closeToTray);
     rI(j, "sty_acc", cfg.style.accentIdx); rF(j, "sty_static", cfg.style.staticAmount); rF(j, "sty_bloom", cfg.style.bloomIntensity);
     cfg.clip.durationSec = std::clamp(cfg.clip.durationSec, 5, 1200);
-    cfg.clip.bitrateMbps = std::clamp(cfg.clip.bitrateMbps, 4, 50);
+    cfg.clip.bitrateMbps = std::clamp(cfg.clip.bitrateMbps, 4, 60);
     return true;
 }
 

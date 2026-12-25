@@ -149,7 +149,16 @@ void renderClipView(UiWidgets& w, GfxD2D& gfx, IconCache& icons, const theme::Pa
             ? (cfg.audio.separateAudioTracks ? L"Game + Mic (2T)" : L"Game + Mic")
             : (cfg.audio.captureGameAudio ? L"Game Only" : L"Muted");
         drawMetricTile(gfx, pal, {bx, sy, bx + sw, sy + sh}, L"HOTKEY", winenum::formatHotkey(cfg.clip.hotkey), pal.textPrimary);
-        drawMetricTile(gfx, pal, {bx + sw + 8.f, sy, bx + sw * 2.f + 8.f, sy + sh}, L"AUDIO", audMeta, pal.textPrimary);
+        const D2D1_RECT_F audTile{bx + sw + 8.f, sy, bx + sw * 2.f + 8.f, sy + sh};
+        drawMetricTile(gfx, pal, audTile, L"AUDIO", audMeta, pal.textPrimary);
+        if (tel.capturing) {
+            const float mw = (audTile.right - audTile.left - 24.f) * 0.5f;
+            const float my = audTile.bottom - 5.f;
+            gfx.drawRoundedRect({audTile.left + 10.f, my, audTile.left + 10.f + mw, my + 2.5f}, 1.f, pal.bgSurface, {0, 0, 0, 0}, 0.f);
+            if (tel.gameAudioPeak > 0.01f) gfx.drawRoundedRect({audTile.left + 10.f, my, audTile.left + 10.f + mw * std::clamp(tel.gameAudioPeak, 0.f, 1.f), my + 2.5f}, 1.f, pal.statusOk, {0, 0, 0, 0}, 0.f);
+            gfx.drawRoundedRect({audTile.left + 14.f + mw, my, audTile.right - 10.f, my + 2.5f}, 1.f, pal.bgSurface, {0, 0, 0, 0}, 0.f);
+            if (tel.micAudioPeak > 0.01f) gfx.drawRoundedRect({audTile.left + 14.f + mw, my, audTile.left + 14.f + mw + mw * std::clamp(tel.micAudioPeak, 0.f, 1.f), my + 2.5f}, 1.f, pal.accent, {0, 0, 0, 0}, 0.f);
+        }
         drawMetricTile(gfx, pal, {bx + (sw + 8.f) * 2.f, sy, br, sy + sh}, L"PROFILE", vidMeta, pal.textPrimary);
     }
 

@@ -51,27 +51,43 @@ bool MfVideoEncoder::init(uint32_t width, uint32_t height, uint32_t fps, uint32_
 
         Microsoft::WRL::ComPtr<ICodecAPI> api;
         if (SUCCEEDED(mft_.As(&api))) {
-            const ULONG qVal = (qualityPreset == 0) ? 68u : (qualityPreset == 2 ? 85u : 76u);
+            const ULONG qVal = (qualityPreset == 0) ? 76u : (qualityPreset == 2 ? 94u : 86u);
             setU32(api.Get(), CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_PeakConstrainedVBR);
             setU32(api.Get(), CODECAPI_AVEncCommonQuality, qVal);
             setU32(api.Get(), CODECAPI_AVEncCommonMeanBitRate, bitrateBps_);
-            setU32(api.Get(), CODECAPI_AVEncCommonMaxBitRate, bitrateBps_ * 3 / 2);
-            setU32(api.Get(), CODECAPI_AVEncMPVGOPSize, fps_);
+            setU32(api.Get(), CODECAPI_AVEncCommonMaxBitRate, bitrateBps_ * 2);
+            setU32(api.Get(), CODECAPI_AVEncMPVGOPSize, fps_ * 2);
             setU32(api.Get(), CODECAPI_AVEncMPVDefaultBPictureCount, 0);
             setBool(api.Get(), CODECAPI_AVEncCommonLowLatency, true);
+            if (codec_ == VideoCodec::H264) setBool(api.Get(), CODECAPI_AVEncH264CABACEnable, true);
         }
+        auto applyColorTags = [](IMFMediaType* mt) {
+            mt->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+            mt->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+            mt->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
+            mt->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+        };
         Microsoft::WRL::ComPtr<IMFMediaType> outT, inT;
         MFCreateMediaType(&outT);
         outT->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video); outT->SetGUID(MF_MT_SUBTYPE, subtypeFor(codec_));
         outT->SetUINT32(MF_MT_AVG_BITRATE, bitrateBps_); outT->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-        if (codec_ == VideoCodec::H264) outT->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
+        applyColorTags(outT.Get());
         MFSetAttributeSize(outT.Get(), MF_MT_FRAME_SIZE, width_, height_);
         MFSetAttributeRatio(outT.Get(), MF_MT_FRAME_RATE, fps_, 1); MFSetAttributeRatio(outT.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-        if (FAILED(mft_->SetOutputType(0, outT.Get(), 0))) return false;
+        if (codec_ == VideoCodec::H264) {
+            outT->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
+            if (FAILED(mft_->SetOutputType(0, outT.Get(), 0))) {
+                outT->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
+                if (FAILED(mft_->SetOutputType(0, outT.Get(), 0))) return false;
+            }
+        } else {
+            if (FAILED(mft_->SetOutputType(0, outT.Get(), 0))) return false;
+        }
 
         MFCreateMediaType(&inT);
         inT->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video); inT->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
         inT->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+        applyColorTags(inT.Get());
         MFSetAttributeSize(inT.Get(), MF_MT_FRAME_SIZE, width_, height_);
         MFSetAttributeRatio(inT.Get(), MF_MT_FRAME_RATE, fps_, 1); MFSetAttributeRatio(inT.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         if (FAILED(mft_->SetInputType(0, inT.Get(), 0))) return false;

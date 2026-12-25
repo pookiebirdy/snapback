@@ -24,11 +24,11 @@ bool GfxD2D::init(ID3D11Device* d3dDev, IDXGISwapChain1* swapChain, float dpi) {
     const D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(
         D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
     factory_->CreateStrokeStyle(&sp, nullptr, 0, &roundStroke_);
-    dc_->CreateBitmapBrush(nullptr, &bmpBrush_);
+    dc_->CreateBitmapBrush(nullptr, nullptr, nullptr, &bmpBrush_);
     if (bmpBrush_) {
         bmpBrush_->SetExtendModeX(D2D1_EXTEND_MODE_CLAMP);
         bmpBrush_->SetExtendModeY(D2D1_EXTEND_MODE_CLAMP);
-        bmpBrush_->SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        bmpBrush_->SetInterpolationMode1(D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
     }
 
     const struct { const wchar_t* face; DWRITE_FONT_WEIGHT wt; float sz; } defs[7] = {
@@ -188,7 +188,7 @@ void GfxD2D::drawBitmapFit(ID2D1Bitmap* bmp, D2D1_RECT_F rc, float cornerR) {
     const D2D1_RECT_F dst{rc.left + (rw - dw) * 0.5f, rc.top + (rh - dh) * 0.5f,
                           rc.left + (rw + dw) * 0.5f, rc.top + (rh + dh) * 0.5f};
     if (cornerR <= 0.5f || !bmpBrush_) {
-        dc_->DrawBitmap(bmp, dst, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        dc_->DrawBitmap(bmp, dst, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
         return;
     }
     bmpBrush_->SetBitmap(bmp);

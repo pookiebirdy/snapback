@@ -230,8 +230,21 @@ void ClipEngine::workerMain() {
         }
         if ((activeAudOn || activeMic) && hasFrame && lastEncPts >= 0) {
             aud.drainPcm(pcmBuf, micBuf, activeSep, cfg.audio.gameVolume, cfg.audio.micVolume);
-            if (!pcmBuf.empty()) { if (std::abs(audPts - activePts) > 2000000LL) audPts = activePts; pkts.clear(); if (aEnc.encodePcm(pcmBuf.data(), pcmBuf.size() / 2, audPts, pkts)) for (auto& p : pkts) activeDisk ? diskRing_.pushAudio(std::move(p)) : ramRing_.pushAudio(std::move(p)); audPts += static_cast<int64_t>(pcmBuf.size() / 2) * 10000000LL / 48000; }
-            if (activeSep && !micBuf.empty()) { if (std::abs(micPts - activePts) > 2000000LL) micPts = activePts; pkts.clear(); if (mEnc.encodePcm(micBuf.data(), micBuf.size() / 2, micPts, pkts)) for (auto& p : pkts) activeDisk ? diskRing_.pushMicAudio(std::move(p)) : ramRing_.pushMicAudio(std::move(p)); micPts += static_cast<int64_t>(micBuf.size() / 2) * 10000000LL / 48000; }
+            if (!pcmBuf.empty()) {
+                if (activePts > audPts + 2000000LL) audPts = activePts;
+                pkts.clear();
+                if (aEnc.encodePcm(pcmBuf.data(), pcmBuf.size() / 2, audPts, pkts))
+                    for (auto& p : pkts) activeDisk ? diskRing_.pushAudio(std::move(p)) : ramRing_.pushAudio(std::move(p));
+                audPts += static_cast<int64_t>(pcmBuf.size() / 2) * 10000000LL / 48000;
+            }
+            if (activeSep && !micBuf.empty()) {
+                if (mEnc.asc().empty()) mEnc.init(48000, 2, 24000);
+                if (activePts > micPts + 2000000LL) micPts = activePts;
+                pkts.clear();
+                if (mEnc.encodePcm(micBuf.data(), micBuf.size() / 2, micPts, pkts))
+                    for (auto& p : pkts) activeDisk ? diskRing_.pushMicAudio(std::move(p)) : ramRing_.pushMicAudio(std::move(p));
+                micPts += static_cast<int64_t>(micBuf.size() / 2) * 10000000LL / 48000;
+            }
         } else if (activeAudOn || activeMic) { aud.drainPcm(pcmBuf, micBuf, activeSep, 0.f, 0.f); }
 
         if (vEnc.videoHeader().size() != lastVHdrSz || aEnc.asc().size() != lastAHdrSz) {
@@ -250,6 +263,7 @@ void ClipEngine::workerMain() {
             telemetry_.armedTitle = target.title; telemetry_.armedExe = target.exeName;
             telemetry_.armedDisplay = target.displayName.empty() ? target.exeName : target.displayName;
             telemetry_.processWsMb = wsMb; telemetry_.usingProcessAudio = aud.usingProcessLoopback();
+            telemetry_.hasMicActive = aud.hasMic(); telemetry_.gameAudioPeak = aud.gamePeak(); telemetry_.micAudioPeak = aud.micPeak();
             telemetry_.encodeW = encW; telemetry_.encodeH = encH; telemetry_.bufferedSec = bSec; telemetry_.ringMegabytes = rMb;
             telemetry_.statusLine = L"Armed · " + telemetry_.armedDisplay + L" · " + vEnc.codecLabel();
         }

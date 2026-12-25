@@ -128,7 +128,7 @@ bool GpuNv12Converter::updateMiniProbe(ID3D11ShaderResourceView* activeSrv) {
             }
         }
         ctx_->Unmap(miniStage_[rSlot].Get(), 0);
-        lastMiniStatic_ = (prevSample_.size() == 256 && (diff / 256.0f) < 0.75f);
+        lastMiniStatic_ = (prevSample_.size() == 256 && (diff / 256.0f) < 0.30f);
         prevSample_.assign(cur, cur + 256);
     } else {
         lastMiniStatic_ = false;
@@ -156,7 +156,7 @@ bool GpuNv12Converter::ensureGpuNv12Pool(uint32_t srcW, uint32_t srcH, uint32_t 
         cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
         cd.InputWidth = srcW; cd.InputHeight = srcH;
         cd.OutputWidth = dstW; cd.OutputHeight = dstH;
-        cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
+        cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_QUALITY;
         if (SUCCEEDED(vidDev_->CreateVideoProcessorEnumerator(&cd, &vpEnum_)) && vpEnum_ &&
             SUCCEEDED(vidDev_->CreateVideoProcessor(vpEnum_.Get(), 0, &vp_)) && vp_) {
             D3D11_VIDEO_PROCESSOR_COLOR_SPACE inCs{}, outCs{};
@@ -312,7 +312,7 @@ bool GpuNv12Converter::convert(ID3D11Texture2D* srcBgra, uint32_t dstW, uint32_t
         curSample[i] = outNv12[static_cast<size_t>(ry) * dstW + rx];
         if (prevSample_.size() == 256) diffSum += std::abs(static_cast<int>(curSample[i]) - static_cast<int>(prevSample_[i]));
     }
-    if (prevSample_.size() == 256 && (diffSum / 256.0f) < 0.75f) outNearlyStatic = true;
+    if (prevSample_.size() == 256 && (diffSum / 256.0f) < 0.30f) outNearlyStatic = true;
     prevSample_.assign(curSample, curSample + 256);
     return true;
 }

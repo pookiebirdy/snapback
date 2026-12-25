@@ -82,7 +82,9 @@ bool MfAudioEncoder::encodePcm(const int16_t* pcmSamples, size_t sampleFrames, i
     std::memcpy(dst, pcmSamples, bytes); mb->Unlock(); mb->SetCurrentLength(bytes);
     Microsoft::WRL::ComPtr<IMFSample> inSamp; if (FAILED(MFCreateSample(&inSamp))) return false;
     inSamp->AddBuffer(mb.Get()); inSamp->SetSampleTime(pts100ns); inSamp->SetSampleDuration(dur);
-    if (FAILED(mft_->ProcessInput(0, inSamp.Get(), 0))) return false;
+    HRESULT hr = mft_->ProcessInput(0, inSamp.Get(), 0);
+    if (hr == MF_E_NOTACCEPTING) { pullOutputs(outPackets); hr = mft_->ProcessInput(0, inSamp.Get(), 0); }
+    if (FAILED(hr)) return false;
     pullOutputs(outPackets); return true;
 }
 

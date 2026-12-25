@@ -371,7 +371,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
 
         if (lib.pollUpdates() || ui->consumeAsyncReady() || player.consumeNewFrameFlag()) dirty = true;
         if (const uint64_t wg = engine.windowsGeneration(); wg != seenWinGen) { seenWinGen = wg; dirty = true; }
-        const ULONGLONG telCadence = rt.engine.capturing ? 350ULL : 1000ULL;
+        const ULONGLONG telCadence = rt.engine.capturing ? 120ULL : 1000ULL;
         if (nowMs - lastTelMs >= telCadence) {
             lastTelMs = nowMs;
             const auto fresh = engine.telemetrySnapshot();
@@ -380,7 +380,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
                                      fresh.encodeW != rt.engine.encodeW || fresh.encodeH != rt.engine.encodeH ||
                                      fresh.statusLine != rt.engine.statusLine ||
                                      std::round(fresh.bufferedSec) != std::round(rt.engine.bufferedSec) ||
-                                     std::round(fresh.processWsMb * 10.0) != std::round(rt.engine.processWsMb * 10.0));
+                                     std::round(fresh.processWsMb * 10.0) != std::round(rt.engine.processWsMb * 10.0) ||
+                                     (fresh.capturing && (std::round(fresh.gameAudioPeak * 20.f) != std::round(rt.engine.gameAudioPeak * 20.f) ||
+                                                          std::round(fresh.micAudioPeak * 20.f) != std::round(rt.engine.micAudioPeak * 20.f))));
             rt.engine = fresh;
             if (telChanged) dirty = true;
         }

@@ -14,7 +14,7 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_
     const bool twoCol = (viewW >= 700.f);
     const float colW = twoCol ? std::floor((viewW - 14.f) * 0.5f) : viewW;
 
-    const float c1H = 260.f, c2H = 266.f, c3H = 304.f, c4H = 310.f;
+    const float c1H = 260.f, c2H = 266.f, c3H = 348.f, c4H = 310.f;
     const float contentH = twoCol ? (std::max(c1H + 14.f + c2H, c3H + 14.f + c4H) + 8.f)
                                   : (c1H + c2H + c3H + c4H + 48.f);
     const float maxSc = std::max(0.f, contentH - viewH);
@@ -71,7 +71,7 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_
     if (w.segmented(505, {x + splitW + 10.f, y + 18.f, r, y + 48.f}, {L"Native", L"1080p", L"720p"}, cfg.clip.resPreset)) res.configDirty = true;
     y += 58.f;
     float mbps = static_cast<float>(cfg.clip.bitrateMbps);
-    if (w.slider(506, {x, y, r, y + 42.f}, L"Bitrate Cap", mbps, 4.f, 50.f, L" Mbps")) { cfg.clip.bitrateMbps = static_cast<int>(std::round(mbps)); res.configDirty = true; }
+    if (w.slider(506, {x, y, r, y + 42.f}, L"Bitrate Cap", mbps, 6.f, 60.f, L" Mbps")) { cfg.clip.bitrateMbps = static_cast<int>(std::round(mbps)); res.configDirty = true; }
 
     // --- CARD 3: AUDIO MIXING ---
     const float c3Top = twoCol ? yBase : (c2.bottom + 14.f);
@@ -84,7 +84,12 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_
     y += 34.f;
     float gv = cfg.audio.gameVolume * 100.f;
     if (w.slider(521, {x, y, r, y + 42.f}, L"Game Volume", gv, 0.f, 150.f, L"%", cfg.audio.captureGameAudio)) { cfg.audio.gameVolume = gv / 100.f; res.configDirty = true; }
-    y += 50.f;
+    y += 46.f;
+    gfx.drawRoundedRect({x, y, r, y + 4.f}, 2.f, pal.bgWell, {0, 0, 0, 0}, 0.f);
+    if (rt.engine.gameAudioPeak > 0.01f) gfx.drawRoundedRect({x, y, x + (r - x) * std::clamp(rt.engine.gameAudioPeak, 0.f, 1.f), y + 4.f}, 2.f, pal.statusOk, {0, 0, 0, 0}, 0.f);
+    y += 10.f;
+    if (w.toggle(529, {x, y, r, y + 28.f}, L"Isolate Game Process Only", L"", cfg.audio.processLoopbackOnly, cfg.audio.captureGameAudio)) res.configDirty = true;
+    y += 34.f;
 
     std::vector<std::wstring> micNames; int micIdx = 0;
     for (size_t i = 0; i < mics.size() && i < 10; ++i) {
@@ -101,7 +106,10 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_
     y += 34.f;
     float mvF = cfg.audio.micVolume * 100.f;
     if (w.slider(524, {x, y, r, y + 42.f}, L"Mic Volume", mvF, 0.f, 200.f, L"%", cfg.audio.captureMic)) { cfg.audio.micVolume = mvF / 100.f; res.configDirty = true; }
-    y += 48.f;
+    y += 46.f;
+    gfx.drawRoundedRect({x, y, r, y + 4.f}, 2.f, pal.bgWell, {0, 0, 0, 0}, 0.f);
+    if (rt.engine.micAudioPeak > 0.01f) gfx.drawRoundedRect({x, y, x + (r - x) * std::clamp(rt.engine.micAudioPeak, 0.f, 1.f), y + 4.f}, 2.f, pal.accent, {0, 0, 0, 0}, 0.f);
+    y += 10.f;
     if (w.toggle(525, {x, y, r, y + 30.f}, L"Separate Audio Tracks", L"", cfg.audio.separateAudioTracks, cfg.audio.captureMic)) res.configDirty = true;
 
     // --- CARD 4: STORAGE, SYSTEM & APPEARANCE ---
