@@ -90,7 +90,8 @@ struct WindowEntry {
 };
 
 struct ClipRecord {
-    std::wstring fullPath, fileName, gameFolder, dateLabel;
+    std::wstring fullPath, fileName, gameFolder, displayGame, dateLabel;
+    uint32_t brandRgb = 0x60A5FA;
     double durationSec = 0.0;
     uint64_t sizeBytes = 0;
     uint32_t width = 0, height = 0;
@@ -119,11 +120,11 @@ struct AppRuntime {
     ToastState toast{};
     EngineTelemetry engine{};
     std::wstring selectedClipPath, activeGameFilter = L"All", confirmDeletePath;
-    float clipsScroll = 0.0f, trimInNorm = 0.0f, trimOutNorm = 1.0f;
+    float clipsScroll = 0.0f, settingsScroll = 0.0f, trimInNorm = 0.0f, trimOutNorm = 1.0f;
     float fsIdleSec = 0.0f, lastMouseX = -1.0f, lastMouseY = -1.0f, savedVolume = 0.85f;
     int selectedWinDrop = 0, playerAudioMode = 0, clipsSortMode = 0, playerSpeedIdx = 2;
-    bool clipEditorOpen = false, playerFullscreen = false, playerMuted = false;
-    bool capturingHotkey = false, exportingShare = false;
+    bool clipEditorOpen = false, playerFullscreen = false, playerMuted = false, windowMaximized = false;
+    bool wasPlayingBeforeScrub = false, capturingHotkey = false, exportingShare = false;
 };
 
 } // namespace snapback

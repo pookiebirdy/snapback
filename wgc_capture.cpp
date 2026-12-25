@@ -17,13 +17,16 @@ namespace wgdx = winrt::Windows::Graphics::DirectX;
 namespace {
 
 bool canBorderlessWgc() {
-    using winrt::Windows::Foundation::Metadata::ApiInformation;
-    if (!ApiInformation::IsPropertyPresent(L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IsBorderRequired")) return false;
-    if (!ApiInformation::IsTypePresent(L"Windows.Graphics.Capture.GraphicsCaptureAccess")) return true;
-    try {
-        auto st = wgc::GraphicsCaptureAccess::RequestAccessAsync(wgc::GraphicsCaptureAccessKind::Borderless).get();
-        return st == winrt::Windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus::Allowed;
-    } catch (...) { return false; }
+    static const bool kCached = []() {
+        using winrt::Windows::Foundation::Metadata::ApiInformation;
+        if (!ApiInformation::IsPropertyPresent(L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IsBorderRequired")) return false;
+        if (!ApiInformation::IsTypePresent(L"Windows.Graphics.Capture.GraphicsCaptureAccess")) return true;
+        try {
+            auto st = wgc::GraphicsCaptureAccess::RequestAccessAsync(wgc::GraphicsCaptureAccessKind::Borderless).get();
+            return st == winrt::Windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus::Allowed;
+        } catch (...) { return false; }
+    }();
+    return kCached;
 }
 
 } // namespace

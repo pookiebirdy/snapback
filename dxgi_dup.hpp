@@ -28,6 +28,7 @@ private:
     uint32_t cropW_ = 0, cropH_ = 0;
     bool accessLost_ = false;
     bool occluded_ = false;
+    ULONGLONG lastOccCheckMs_ = 0;
 };
 
 } // namespace snapback

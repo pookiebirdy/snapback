@@ -76,12 +76,17 @@ bool DxgiDupCapturer::pollLatestFrame(Microsoft::WRL::ComPtr<ID3D11Texture2D>& o
     LONG sx = 0, sy = 0; uint32_t cw = 0, ch = 0; RECT cropScreen{};
     const bool validBox = queryWindowCropBox(hwnd_, monRect_, sx, sy, cw, ch, cropScreen);
     if (!validBox) { occluded_ = false; return false; }
-    if (isWindowOccluded(hwnd_, cropScreen)) { occluded_ = true; return false; }
-    occluded_ = false;
+    const ULONGLONG nowMs = GetTickCount64();
+    if (nowMs - lastOccCheckMs_ >= 250ULL || lastOccCheckMs_ == 0ULL) {
+        lastOccCheckMs_ = nowMs;
+        occluded_ = isWindowOccluded(hwnd_, cropScreen);
+    }
+    if (occluded_) return false;
     Microsoft::WRL::ComPtr<IDXGIResource> res; DXGI_OUTDUPL_FRAME_INFO fi{};
     const HRESULT hr = dup_->AcquireNextFrame(cropTex_ ? 0u : 32u, &fi, &res);
     if (hr == DXGI_ERROR_ACCESS_LOST || hr == DXGI_ERROR_INVALID_CALL) { accessLost_ = true; return false; }
     if (FAILED(hr) || !res) return false;
+    if (fi.LastPresentTime.QuadPart == 0 && cropTex_) { dup_->ReleaseFrame(); return false; }
     Microsoft::WRL::ComPtr<ID3D11Texture2D> deskTex;
     if (SUCCEEDED(res.As(&deskTex))) {
         D3D11_TEXTURE2D_DESC dd{}; deskTex->GetDesc(&dd);
@@ -106,6 +111,6 @@ bool DxgiDupCapturer::pollLatestFrame(Microsoft::WRL::ComPtr<ID3D11Texture2D>& o
 }
 
 bool DxgiDupCapturer::isAlive() const { return dup_ != nullptr && !accessLost_ && IsWindow(hwnd_); }
-void DxgiDupCapturer::stop() { cropTex_.Reset(); dup_.Reset(); ctx_.Reset(); dev_.Reset(); hwnd_ = nullptr; cropW_ = cropH_ = 0; accessLost_ = occluded_ = false; }
+void DxgiDupCapturer::stop() { cropTex_.Reset(); dup_.Reset(); ctx_.Reset(); dev_.Reset(); hwnd_ = nullptr; cropW_ = cropH_ = 0; accessLost_ = occluded_ = false; lastOccCheckMs_ = 0; }
 
 } // namespace snapback

@@ -1,10 +1,11 @@
-// game_catalog.cpp — C++20, Windows 10/11 x64. Fast lowercase matcher, runtime disambiguator, label lookup.
+// game_catalog.cpp — C++20, Windows 10/11 x64. O(1) hash-indexed game/app matcher and label resolver.
 #include "game_catalog.hpp"
 #include "game_catalog_data.hpp"
 #include "theme.hpp"
 
 #include <cwctype>
 #include <filesystem>
+#include <unordered_map>
 
 namespace snapback::catalog {
 namespace {
@@ -16,6 +17,25 @@ std::wstring toLower(std::wstring s) {
 
 bool hasSub(const std::wstring& hay, const wchar_t* needle) {
     return hay.find(needle) != std::wstring::npos;
+}
+
+struct CatalogIndex {
+    std::unordered_map<std::wstring, size_t> byExe;
+    std::unordered_map<std::wstring, size_t> byLabel;
+};
+
+const CatalogIndex& index() {
+    static const CatalogIndex kIdx = []() {
+        CatalogIndex idx{};
+        idx.byExe.reserve(detail::kEntryCount * 2);
+        idx.byLabel.reserve(detail::kEntryCount * 2);
+        for (size_t i = 0; i < detail::kEntryCount; ++i) {
+            idx.byExe.emplace(detail::kEntries[i].exeLower, i);
+            idx.byLabel.emplace(toLower(detail::kEntries[i].displayName), i);
+        }
+        return idx;
+    }();
+    return kIdx;
 }
 
 CatalogInfo matchRuntimeByTitle(const std::wstring& exeLow, const std::wstring& titleLow) {
@@ -69,15 +89,16 @@ CatalogInfo matchPrefixRule(const std::wstring& exeLow) {
 } // namespace
 
 CatalogInfo lookup(const std::wstring& exeNameOrPath, const std::wstring& windowTitle) {
-    const std::wstring base = std::filesystem::path(exeNameOrPath).filename().wstring();
+    const size_t sep = exeNameOrPath.find_last_of(L"\\/");
+    const std::wstring base = (sep == std::wstring::npos) ? exeNameOrPath : exeNameOrPath.substr(sep + 1);
     const std::wstring exeLow = toLower(base);
     if (!windowTitle.empty()) {
         if (const auto rt = matchRuntimeByTitle(exeLow, toLower(windowTitle)); rt.known) return rt;
     }
-    for (size_t i = 0; i < detail::kEntryCount; ++i) {
-        if (exeLow == detail::kEntries[i].exeLower) {
-            return {detail::kEntries[i].displayName, detail::kEntries[i].category, detail::kEntries[i].rgb, true};
-        }
+    const auto& idx = index();
+    if (auto it = idx.byExe.find(exeLow); it != idx.byExe.end()) {
+        const auto& e = detail::kEntries[it->second];
+        return {e.displayName, e.category, e.rgb, true};
     }
     if (const auto pr = matchPrefixRule(exeLow); pr.known) return pr;
 
@@ -88,11 +109,10 @@ CatalogInfo lookup(const std::wstring& exeNameOrPath, const std::wstring& window
 }
 
 CatalogInfo lookupByLabel(const std::wstring& labelOrFolder) {
-    const std::wstring low = toLower(labelOrFolder);
-    for (size_t i = 0; i < detail::kEntryCount; ++i) {
-        if (toLower(detail::kEntries[i].displayName) == low) {
-            return {detail::kEntries[i].displayName, detail::kEntries[i].category, detail::kEntries[i].rgb, true};
-        }
+    const auto& idx = index();
+    if (auto it = idx.byLabel.find(toLower(labelOrFolder)); it != idx.byLabel.end()) {
+        const auto& e = detail::kEntries[it->second];
+        return {e.displayName, e.category, e.rgb, true};
     }
     const auto byExe = lookup(labelOrFolder + L".exe");
     if (byExe.known) return byExe;

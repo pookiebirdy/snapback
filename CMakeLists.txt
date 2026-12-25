@@ -70,9 +70,6 @@ set(SNAPBACK_HDRS
     clip_engine.hpp
     clip_library.hpp
     clip_player.hpp
-    shaders_laser.hpp
-    shaders_ui.hpp
-    shaders_ui_controls.hpp
     scene_bg.hpp
     gfx_d2d.hpp
     widgets.hpp
@@ -102,7 +99,7 @@ set(SNAPBACK_LIBS
 target_link_libraries(Snapback PRIVATE ${SNAPBACK_LIBS})
 target_link_libraries(snapback_tests PRIVATE ${SNAPBACK_LIBS})
 if(MSVC)
-    target_link_options(Snapback PRIVATE /MANIFEST:NO)
+    target_link_options(Snapback PRIVATE /MANIFEST:NO $<$<CONFIG:Release>:/OPT:REF /OPT:ICF>)
 endif()
 
 enable_testing()
@@ -135,7 +132,7 @@ if(SNAPBACK_BUILD_INSTALLER AND WIN32)
     target_compile_definitions(SnapbackSetup PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     if(MSVC)
         target_compile_options(SnapbackSetup PRIVATE /W4 /permissive- /EHsc /MP /utf-8)
-        target_link_options(SnapbackSetup PRIVATE /MANIFEST:NO)
+        target_link_options(SnapbackSetup PRIVATE /MANIFEST:NO $<$<CONFIG:Release>:/OPT:REF /OPT:ICF>)
     endif()
-    target_link_libraries(SnapbackSetup PRIVATE d3d11 dxgi d3dcompiler d2d1 dwrite dwmapi dcomp ole32 shell32 shlwapi user32 gdi32 advapi32)
+    target_link_libraries(SnapbackSetup PRIVATE d3d11 dxgi d2d1 dwrite dwmapi dcomp ole32 shell32 shlwapi user32 gdi32 advapi32)
 endif()

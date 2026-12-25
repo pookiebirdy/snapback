@@ -24,6 +24,6 @@ std::wstring defaultInstallDir(const std::wstring& driveRoot);
 bool installSnapback(const InstallOptions& opt, std::wstring& outExePath, std::wstring& outErr);
 bool extractPortable(const std::wstring& targetDir, std::wstring& outExePath, std::wstring& outErr);
 bool uninstallSnapback(std::wstring& outErr);
-void launchSnapback(const std::wstring& exePath);
+void launchSnapback(const std::wstring& exePath, bool portable = false);
 
 } // namespace snapback::setup

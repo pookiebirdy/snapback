@@ -129,6 +129,11 @@ bool installSnapback(const InstallOptions& opt, std::wstring& outExePath, std::w
 }
 
 bool extractPortable(const std::wstring& targetDir, std::wstring& outExePath, std::wstring& outErr) {
+    if (HWND ex = FindWindowW(paths::kWindowClass, nullptr)) {
+        DWORD pid = 0; GetWindowThreadProcessId(ex, &pid);
+        PostMessageW(ex, WM_CLOSE, 0, 0);
+        if (pid) { if (HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, FALSE, pid)) { if (WaitForSingleObject(h, 800) == WAIT_TIMEOUT) TerminateProcess(h, 0); CloseHandle(h); } }
+    }
     const std::filesystem::path dir(targetDir.empty() ? L"C:\\Snapback" : targetDir);
     std::error_code ec; std::filesystem::create_directories(dir, ec);
     HRSRC res = FindResourceW(nullptr, MAKEINTRESOURCEW(201), RT_RCDATA);
@@ -157,8 +162,9 @@ bool uninstallSnapback(std::wstring& outErr) {
     (void)outErr; return true;
 }
 
-void launchSnapback(const std::wstring& exePath) {
-    ShellExecuteW(nullptr, L"open", exePath.c_str(), nullptr, std::filesystem::path(exePath).parent_path().c_str(), SW_SHOWNORMAL);
+void launchSnapback(const std::wstring& exePath, bool portable) {
+    ShellExecuteW(nullptr, L"open", exePath.c_str(), portable ? L"--portable" : nullptr,
+                  std::filesystem::path(exePath).parent_path().c_str(), SW_SHOWNORMAL);
 }
 
 } // namespace snapback::setup

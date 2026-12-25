@@ -1,11 +1,12 @@
-// window_enum.cpp — C++20, Windows 10/11 x64. Cloaked filter, catalog recognition, auto-game pick, hotkey poll.
+// window_enum.cpp — C++20, Windows 10/11 x64. PID-cached window enumerator, catalog matcher, hotkey poll.
 #include "window_enum.hpp"
 #include "game_catalog.hpp"
 
 #include <dwmapi.h>
 #include <algorithm>
 #include <cwctype>
-#include <filesystem>
+#include <mutex>
+#include <unordered_map>
 
 namespace snapback::winenum {
 namespace {
@@ -18,6 +19,31 @@ bool containsStr(const std::vector<std::wstring>& v, const std::wstring& n) {
 bool isShellExe(const std::wstring& e) {
     return e == L"explorer.exe" || e == L"applicationframehost.exe" || e == L"textinputhost.exe" ||
            e == L"shellexperiencehost.exe" || e == L"searchhost.exe" || e == L"startmenuexperiencehost.exe";
+}
+
+struct PidInfo { std::wstring exePath, exeName, exeLow; };
+PidInfo resolvePid(DWORD pid) {
+    static std::mutex m;
+    static std::unordered_map<DWORD, PidInfo> cache;
+    {
+        std::lock_guard<std::mutex> lk(m);
+        if (auto it = cache.find(pid); it != cache.end()) return it->second;
+    }
+    PidInfo info{L"", L"unknown.exe", L"unknown.exe"};
+    if (HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[MAX_PATH * 2]{}; DWORD sz = MAX_PATH * 2;
+        if (QueryFullProcessImageNameW(hp, 0, path, &sz) && sz > 0) {
+            info.exePath.assign(path, sz);
+            const size_t sep = info.exePath.find_last_of(L"\\/");
+            info.exeName = (sep == std::wstring::npos) ? info.exePath : info.exePath.substr(sep + 1);
+            info.exeLow = lowerStr(info.exeName);
+        }
+        CloseHandle(hp);
+    }
+    std::lock_guard<std::mutex> lk(m);
+    if (cache.size() >= 192) cache.clear();
+    cache[pid] = info;
+    return info;
 }
 
 struct EnumCtx {
@@ -41,28 +67,20 @@ BOOL CALLBACK enumProc(HWND hwnd, LPARAM lp) {
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
     if (w < 240 || h < 160) return TRUE;
 
+    const PidInfo pi = resolvePid(pid);
+    if (isShellExe(pi.exeLow)) return TRUE;
+
     std::wstring title(static_cast<size_t>(tlen) + 1, L'\0');
     GetWindowTextW(hwnd, title.data(), tlen + 1); title.resize(static_cast<size_t>(tlen));
-    std::wstring exeName = L"unknown.exe", exePath;
-    if (HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
-        wchar_t path[MAX_PATH * 2]{}; DWORD sz = MAX_PATH * 2;
-        if (QueryFullProcessImageNameW(hp, 0, path, &sz)) {
-            exePath = path;
-            exeName = std::filesystem::path(path).filename().wstring();
-        }
-        CloseHandle(hp);
-    }
-    const std::wstring exeLow = lowerStr(exeName);
-    if (isShellExe(exeLow)) return TRUE;
 
-    const auto info = catalog::lookup(exeName, title);
+    const auto info = catalog::lookup(pi.exeName, title);
     const uint64_t hv = reinterpret_cast<uint64_t>(hwnd);
-    const bool pin = containsStr(*ctx->pinned, exeName);
+    const bool pin = containsStr(*ctx->pinned, pi.exeName);
     const bool sel = (std::find(ctx->selected->begin(), ctx->selected->end(), hv) != ctx->selected->end()) || pin;
     const bool popupFs = (w >= 1024 && h >= 640 && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_POPUP) != 0);
     const bool likely = (info.category == AppCategory::Game || info.category == AppCategory::Emulator) ||
                         (info.category == AppCategory::Other && popupFs);
-    ctx->out.push_back({hv, pid, w, h, title, exeName, exePath, info.displayName,
+    ctx->out.push_back({hv, pid, w, h, std::move(title), pi.exeName, pi.exePath, info.displayName,
                         sel, pin, hwnd == ctx->fgHwnd, likely, info.category, info.brandRgb});
     return TRUE;
 }

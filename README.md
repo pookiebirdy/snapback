@@ -31,15 +31,15 @@
 
 RAM costs real money and games need all of it. Snapback shuts down its UI when minimized so it stays out of your way until you hit your hotkey.
 
-- **2.4 MB idle** — tears down its UI when minimized (`30.8 MB` when open).
-- **20-minute replays on disk** — keeps long buffers off your RAM.
+- **2.4 MB idle** — tears down its UI when minimized (`0.46 MB` working set / `2.38 MB` private commit, `0%` idle CPU).
+- **Hardware-accelerated capture & encoding** — async GPU H.264 / HEVC / AV1 encoding with double-buffered NV12 readback and 20-minute disk replay buffers.
 - **300+ games & apps recognized** — live window icons in the picker, automatic game detection (Fortnite, STRAFTAT, R.E.P.O., Among Us, Valorant, CS2, Minecraft, and more), and clean per-game folders.
-- **Built-in Clip Studio** — 3-column clip gallery, draggable trim handles, slow-mo/fast playback (`0.25x–2x`), trim-aware 10 MB share export, dual-track audio stems, and optional fullscreen playback.
+- **Native Direct2D Studio UI & Clip Editor** — DPI-aware resizable frameless window, responsive 16:9 gallery, draggable trim handles with clickable dual-track audio lanes, slow-mo/fast playback (`0.25x–2x`), async 10 MB share & WAV stems export, and fullscreen cinema playback.
 - **No tracking, no login, no ads** — everything stays local on your PC.
 
 <p align="center">
-  <img src="assets/ui-clip.png" width="49%" alt="Snapback Clip tab" />
-  <img src="assets/ui-setup.png" width="49%" alt="Snapback Setup tab" />
+  <img src="assets/ui-clip.png" width="49%" alt="Snapback Capture view" />
+  <img src="assets/ui-setup.png" width="49%" alt="Snapback Settings view" />
 </p>
 
 ## Controls
@@ -49,13 +49,14 @@ RAM costs real money and games need all of it. Snapback shuts down its UI when m
 | `Alt + C` | Save clip |
 | `F` or double-click video | Fullscreen player |
 | `Space` | Play / Pause |
+| `M` | Mute / Unmute |
 | `Left` / `Right` | Seek ±1s (or step frame when paused) |
 | `I` / `O` | Set trim In / Out at playhead |
 | `Esc` | Exit fullscreen, close editor, or cancel rebind |
 
 ## Install
 
-Download **`SnapbackSetup.exe`** from [Releases](https://github.com/pookiebirdy/snapback/releases/latest), pick your drive, and click **Install**.
+Download **`SnapbackSetup.exe`** from [Releases](https://github.com/pookiebirdy/snapback/releases/latest), pick your drive, and click **Install Snapback** (or **Run Portable** for zero-install use).
 
 ## License
 

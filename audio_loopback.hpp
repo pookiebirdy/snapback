@@ -4,6 +4,7 @@
 #include <audioclient.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -35,7 +36,8 @@ private:
 
 namespace detail {
 bool openWasapiRender(Microsoft::WRL::ComPtr<struct IAudioClient>& aCli, Microsoft::WRL::ComPtr<struct IAudioRenderClient>& aRen, UINT32& bufFrames);
-void writeWasapiStereo(struct IAudioClient* cli, struct IAudioRenderClient* ren, UINT32 bufF, const int16_t* s16, UINT32 totalF, float vol);
+void writeWasapiStereo(struct IAudioClient* cli, struct IAudioRenderClient* ren, UINT32 bufF,
+                       const int16_t* s16, UINT32 totalF, float vol, const std::atomic<bool>& stopFlag);
 } // namespace detail
 
 } // namespace snapback

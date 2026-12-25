@@ -1,4 +1,4 @@
-// mf_share.cpp — C++20, Windows 10/11 x64. Trim-aware target-size (10 MB) MP4 export and capture chime.
+// mf_share.cpp — C++20, Windows 10/11 x64. HW NV12 target-size export, managed async ClipExporter, chime.
 #include "mf_trim.hpp"
 
 #include <windows.h>
@@ -13,15 +13,33 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <vector>
 
 namespace snapback::trim {
+namespace {
+
+std::wstring uniqueOutputPath(const std::wstring& srcPath, const std::wstring& suffix) {
+    namespace fs = std::filesystem;
+    const fs::path src(srcPath);
+    const fs::path dir = src.parent_path();
+    const std::wstring stem = src.stem().wstring();
+    std::error_code ec;
+    fs::path cand = dir / (stem + suffix + L".mp4");
+    for (int i = 2; i < 100 && fs::exists(cand, ec); ++i) {
+        cand = dir / (stem + suffix + L"_" + std::to_wstring(i) + L".mp4");
+    }
+    return cand.wstring();
+}
+
+} // namespace
 
 bool exportTargetSizeMp4(const std::wstring& srcPath, const std::wstring& dstPath, double targetMb,
                          double inSec, double outSec) {
     if (srcPath.empty() || dstPath.empty() || targetMb < 1.0) return false;
-    Microsoft::WRL::ComPtr<IMFAttributes> rAttr; MFCreateAttributes(&rAttr, 1);
+    Microsoft::WRL::ComPtr<IMFAttributes> rAttr; MFCreateAttributes(&rAttr, 2);
     rAttr->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+    rAttr->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
     Microsoft::WRL::ComPtr<IMFSourceReader> reader;
     if (FAILED(MFCreateSourceReaderFromURL(srcPath.c_str(), rAttr.Get(), &reader))) return false;
 
@@ -50,14 +68,19 @@ bool exportTargetSizeMp4(const std::wstring& srcPath, const std::wstring& dstPat
         reader->SetCurrentPosition(GUID_NULL, sp); PropVariantClear(&sp);
     }
 
-    // Reserve audio budget (128 kbps per track) + 6% container overhead margin
-    const double totalBits = targetMb * 1024.0 * 1024.0 * 8.0 * 0.94;
-    const double audBits = static_cast<double>(audCount) * 128000.0 * durSec;
-    const UINT32 vidBps = static_cast<UINT32>(std::clamp((totalBits - audBits) / durSec, 300000.0, 20000000.0));
+    // Budget bitrate dynamically (scale audio down on long clips to strictly stay under targetMb)
+    const double totalBits = targetMb * 1024.0 * 1024.0 * 8.0 * 0.93;
+    const UINT32 audBytesPerSec = (durSec > 180.0) ? 12000u : 16000u; // 96 kbps vs 128 kbps
+    const double audBits = static_cast<double>(audCount) * (audBytesPerSec * 8.0) * durSec;
+    const UINT32 vidBps = static_cast<UINT32>(std::clamp((totalBits - audBits) / durSec, 180000.0, 20000000.0));
 
-    Microsoft::WRL::ComPtr<IMFMediaType> rgbIn, curVid, aIn;
-    MFCreateMediaType(&rgbIn); rgbIn->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video); rgbIn->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-    if (FAILED(reader->SetCurrentMediaType(srcVid, nullptr, rgbIn.Get())) || FAILED(reader->GetCurrentMediaType(srcVid, &curVid))) return false;
+    Microsoft::WRL::ComPtr<IMFMediaType> nv12In, curVid, aIn;
+    MFCreateMediaType(&nv12In); nv12In->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video); nv12In->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+    if (FAILED(reader->SetCurrentMediaType(srcVid, nullptr, nv12In.Get()))) {
+        nv12In->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+        if (FAILED(reader->SetCurrentMediaType(srcVid, nullptr, nv12In.Get()))) return false;
+    }
+    if (FAILED(reader->GetCurrentMediaType(srcVid, &curVid))) return false;
     UINT32 w = 0, h = 0, fpsN = 30, fpsD = 1;
     MFGetAttributeSize(curVid.Get(), MF_MT_FRAME_SIZE, &w, &h);
     MFGetAttributeRatio(curVid.Get(), MF_MT_FRAME_RATE, &fpsN, &fpsD);
@@ -69,10 +92,14 @@ bool exportTargetSizeMp4(const std::wstring& srcPath, const std::wstring& dstPat
         audOk[k] = SUCCEEDED(reader->SetCurrentMediaType(srcAud[k], nullptr, aIn.Get()));
     }
 
-    Microsoft::WRL::ComPtr<IMFAttributes> wAttr; MFCreateAttributes(&wAttr, 1);
+    const std::filesystem::path dp(dstPath);
+    const std::wstring tmpPath = (dp.parent_path() / (dp.stem().wstring() + L".tmp.mp4")).wstring();
+    std::error_code ec; std::filesystem::remove(tmpPath, ec);
+    Microsoft::WRL::ComPtr<IMFAttributes> wAttr; MFCreateAttributes(&wAttr, 2);
     wAttr->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+    wAttr->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
     Microsoft::WRL::ComPtr<IMFSinkWriter> writer;
-    if (FAILED(MFCreateSinkWriterFromURL(dstPath.c_str(), nullptr, wAttr.Get(), &writer))) return false;
+    if (FAILED(MFCreateSinkWriterFromURL(tmpPath.c_str(), nullptr, wAttr.Get(), &writer))) return false;
 
     Microsoft::WRL::ComPtr<IMFMediaType> h264Out; MFCreateMediaType(&h264Out);
     h264Out->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video); h264Out->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
@@ -81,16 +108,18 @@ bool exportTargetSizeMp4(const std::wstring& srcPath, const std::wstring& dstPat
     MFSetAttributeRatio(h264Out.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
 
     DWORD vOut = 0, aOut[2]{0, 0};
-    if (FAILED(writer->AddStream(h264Out.Get(), &vOut)) || FAILED(writer->SetInputMediaType(vOut, curVid.Get(), nullptr))) return false;
+    if (FAILED(writer->AddStream(h264Out.Get(), &vOut)) || FAILED(writer->SetInputMediaType(vOut, curVid.Get(), nullptr))) {
+        writer.Reset(); std::filesystem::remove(tmpPath, ec); return false;
+    }
     for (int k = 0; k < audCount; ++k) {
         if (!audOk[k]) continue;
         Microsoft::WRL::ComPtr<IMFMediaType> aacOut, curA; reader->GetCurrentMediaType(srcAud[k], &curA);
         MFCreateMediaType(&aacOut); aacOut->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio); aacOut->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
         aacOut->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16); aacOut->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000);
-        aacOut->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2); aacOut->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000);
+        aacOut->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2); aacOut->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audBytesPerSec);
         if (FAILED(writer->AddStream(aacOut.Get(), &aOut[k])) || FAILED(writer->SetInputMediaType(aOut[k], curA.Get(), nullptr))) audOk[k] = false;
     }
-    if (FAILED(writer->BeginWriting())) return false;
+    if (FAILED(writer->BeginWriting())) { writer.Reset(); std::filesystem::remove(tmpPath, ec); return false; }
 
     const bool trimActive = (startS > 0.05 || endS < fullDur - 0.05);
     int64_t base100 = -1; uint32_t wroteVid = 0;
@@ -116,7 +145,65 @@ bool exportTargetSizeMp4(const std::wstring& srcPath, const std::wstring& dstPat
             writer->WriteSample(aOut[aSlot], s.Get());
         }
     }
-    return wroteVid > 0 && SUCCEEDED(writer->Finalize());
+    const bool ok = (wroteVid > 0) && SUCCEEDED(writer->Finalize());
+    writer.Reset();
+    if (!ok) { std::filesystem::remove(tmpPath, ec); return false; }
+    std::filesystem::remove(dstPath, ec);
+    std::filesystem::rename(tmpPath, dstPath, ec);
+    if (ec) { std::filesystem::remove(tmpPath, ec); return false; }
+    return true;
+}
+
+void ClipExporter::shutdown() {
+    if (worker_.joinable()) worker_.join();
+    busy_.store(false); kind_.store(ExportKind::None);
+}
+
+void ClipExporter::launch(ExportKind kind, std::wstring src, double a, double b, double c) {
+    if (worker_.joinable()) worker_.join();
+    busy_.store(true); kind_.store(kind);
+    worker_ = std::thread([this, kind, src = std::move(src), a, b, c]() {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        std::wstring msg; bool refresh = false;
+        if (kind == ExportKind::Trim) {
+            const bool ok = trimMp4Clip(src, uniqueOutputPath(src, L"_trim"), a, b);
+            msg = ok ? L"Lossless trim saved" : L"Trim failed"; refresh = ok;
+        } else if (kind == ExportKind::Share10Mb) {
+            const bool ok = exportTargetSizeMp4(src, uniqueOutputPath(src, L"_10mb"), a, b, c);
+            msg = ok ? L"Saved 10 MB clip" : L"10 MB export failed"; refresh = ok;
+        } else if (kind == ExportKind::Stems) {
+            const int n = exportAudioStemsWav(src, a, b);
+            msg = (n > 0) ? (L"Exported " + std::to_wstring(n) + L" WAV stems") : L"No audio stream found";
+        }
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            resultMsg_ = std::move(msg); refreshClips_ = refresh; hasResult_ = true;
+        }
+        CoUninitialize();
+        kind_.store(ExportKind::None); busy_.store(false);
+    });
+}
+
+bool ClipExporter::startTrim(const std::wstring& srcPath, double inSec, double outSec) {
+    if (busy_.load() || srcPath.empty()) return false;
+    launch(ExportKind::Trim, srcPath, inSec, outSec, 0.0); return true;
+}
+
+bool ClipExporter::startShare10Mb(const std::wstring& srcPath, double targetMb, double inSec, double outSec) {
+    if (busy_.load() || srcPath.empty()) return false;
+    launch(ExportKind::Share10Mb, srcPath, targetMb, inSec, outSec); return true;
+}
+
+bool ClipExporter::startStems(const std::wstring& srcPath, double inSec, double outSec) {
+    if (busy_.load() || srcPath.empty()) return false;
+    launch(ExportKind::Stems, srcPath, inSec, outSec, 0.0); return true;
+}
+
+bool ClipExporter::consumeResult(std::wstring& outMessage, bool& outRefreshClips) {
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (!hasResult_) return false;
+    outMessage = std::move(resultMsg_); outRefreshClips = refreshClips_; hasResult_ = false;
+    return true;
 }
 
 void playSnapChime() {

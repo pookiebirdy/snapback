@@ -1,4 +1,4 @@
-// gpu_nv12.hpp — C++20, Windows 10/11 x64. D3D11 GPU BGRA-to-NV12 scaler and sparse static-frame detector.
+// gpu_nv12.hpp — C++20, Windows 10/11 x64. Double-buffered non-blocking GPU BGRA-to-NV12 scaler.
 #pragma once
 
 #include <d3d11.h>
@@ -26,10 +26,13 @@ private:
     Microsoft::WRL::ComPtr<ID3D11PixelShader> psY_, psUv_;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> samp_;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> rs_;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> srcCopy_, yTex_, uvTex_, yStage_, uvStage_;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srcSrv_;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> srcCopy_, yTex_, uvTex_, yStage_[2], uvStage_[2];
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srcSrv_, directSrv_;
+    ID3D11Texture2D* directTexPtr_ = nullptr;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> yRtv_, uvRtv_;
     uint32_t srcW_ = 0, srcH_ = 0, dstW_ = 0, dstH_ = 0;
+    int stageIdx_ = 0;
+    bool hasStagedPrev_ = false;
     DXGI_FORMAT srcFmt_ = DXGI_FORMAT_UNKNOWN;
     std::vector<uint8_t> prevSample_;
 };

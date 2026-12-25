@@ -1,5 +1,6 @@
-// mf_trim.cpp — C++20, Windows 10/11 x64. Instant lossless GOP-aligned stream-copy MP4 trimmer (dual audio safe).
+// mf_trim.cpp — C++20, Windows 10/11 x64. Atomic lossless GOP-aligned stream-copy MP4 trimmer + sidecar shift.
 #include "mf_trim.hpp"
+#include "mf_mux.hpp"
 
 #include <windows.h>
 #include <mfapi.h>
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 
 namespace snapback::trim {
 namespace {
@@ -34,23 +36,33 @@ bool streamCopyTrim(const std::wstring& srcPath, const std::wstring& dstPath, do
     DWORD srcVid = MAXDWORD, srcAud[2]{MAXDWORD, MAXDWORD}; int audCount = 0;
     if (!findStreams(reader.Get(), srcVid, srcAud, audCount)) return false;
 
+    PROPVARIANT dv{}; double fullDur = outSec;
+    if (SUCCEEDED(reader->GetPresentationAttribute(static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &dv))) {
+        ULONGLONG d100 = 0; PropVariantToUInt64(dv, &d100); PropVariantClear(&dv);
+        fullDur = std::max(0.5, d100 / 10000000.0);
+    }
+
     Microsoft::WRL::ComPtr<IMFMediaType> vidType, audType[2];
     if (FAILED(reader->GetNativeMediaType(srcVid, 0, &vidType))) return false;
     for (int k = 0; k < audCount; ++k) reader->GetNativeMediaType(srcAud[k], 0, &audType[k]);
 
-    // Keep native compressed bitstream types untouched for zero-reencode lossless packet copy
     PROPVARIANT pos{}; InitPropVariantFromInt64(static_cast<LONGLONG>(std::max(0.0, inSec) * 10000000.0), &pos);
     reader->SetCurrentPosition(GUID_NULL, pos); PropVariantClear(&pos);
 
+    const std::filesystem::path dp(dstPath);
+    const std::wstring tmpPath = (dp.parent_path() / (dp.stem().wstring() + L".tmp.mp4")).wstring();
+    std::error_code ec; std::filesystem::remove(tmpPath, ec);
+    Microsoft::WRL::ComPtr<IMFAttributes> wAttr; MFCreateAttributes(&wAttr, 1);
+    wAttr->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
     Microsoft::WRL::ComPtr<IMFSinkWriter> writer;
-    if (FAILED(MFCreateSinkWriterFromURL(dstPath.c_str(), nullptr, nullptr, &writer))) return false;
+    if (FAILED(MFCreateSinkWriterFromURL(tmpPath.c_str(), nullptr, wAttr.Get(), &writer))) return false;
     DWORD dstVid = 0, dstAud[2]{0, 0}; bool audOk[2]{false, false};
     if (FAILED(writer->AddStream(vidType.Get(), &dstVid)) || FAILED(writer->SetInputMediaType(dstVid, vidType.Get(), nullptr))) return false;
     for (int k = 0; k < audCount; ++k) {
         if (audType[k] && SUCCEEDED(writer->AddStream(audType[k].Get(), &dstAud[k])) &&
             SUCCEEDED(writer->SetInputMediaType(dstAud[k], audType[k].Get(), nullptr))) audOk[k] = true;
     }
-    if (FAILED(writer->BeginWriting())) return false;
+    if (FAILED(writer->BeginWriting())) { writer.Reset(); std::filesystem::remove(tmpPath, ec); return false; }
 
     const int64_t out100 = static_cast<int64_t>(outSec * 10000000.0);
     int64_t base100 = -1; bool vidStarted = false, vidDone = false, audDone[2]{!audOk[0], !audOk[1]};
@@ -69,17 +81,34 @@ bool streamCopyTrim(const std::wstring& srcPath, const std::wstring& dstPath, do
         if (idx == srcVid) {
             if (!vidStarted) {
                 UINT32 cp = 0; s->GetUINT32(MFSampleExtension_CleanPoint, &cp);
-                if (!cp) continue; // Wait for clean IDR keyframe so output plays without artifacts
+                if (!cp) continue;
                 vidStarted = true; base100 = ts;
             }
             s->SetSampleTime(std::max<LONGLONG>(0, ts - base100));
             if (SUCCEEDED(writer->WriteSample(dstVid, s.Get()))) ++wroteVid;
-        } else if (aSlot >= 0 && audOk[aSlot] && vidStarted && ts >= base100 - 250000LL) {
-            s->SetSampleTime(std::max<LONGLONG>(0, ts - base100));
+        } else if (aSlot >= 0 && audOk[aSlot] && vidStarted && ts >= base100) {
+            s->SetSampleTime(ts - base100);
             writer->WriteSample(dstAud[aSlot], s.Get());
         }
     }
-    return wroteVid > 0 && SUCCEEDED(writer->Finalize());
+    const bool ok = (wroteVid > 0) && SUCCEEDED(writer->Finalize());
+    writer.Reset();
+    if (!ok) { std::filesystem::remove(tmpPath, ec); return false; }
+    std::filesystem::remove(dstPath, ec);
+    std::filesystem::rename(tmpPath, dstPath, ec);
+    if (ec) { std::filesystem::remove(tmpPath, ec); return false; }
+
+    // Preserve and remap any action peaks inside the trimmed span
+    if (const auto srcPeaks = mux::loadMomentSidecar(srcPath); !srcPeaks.empty() && fullDur > 0.5) {
+        std::vector<float> kept;
+        const double span = std::max(0.25, outSec - inSec);
+        for (float pk : srcPeaks) {
+            const double sec = pk * fullDur;
+            if (sec >= inSec && sec <= outSec) kept.push_back(static_cast<float>((sec - inSec) / span));
+        }
+        if (!kept.empty()) mux::saveMomentSidecar(dstPath, kept);
+    }
+    return true;
 }
 
 } // namespace

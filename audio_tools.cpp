@@ -1,4 +1,4 @@
-// audio_tools.cpp — C++20, Windows 10/11 x64. WASAPI mic enumerator, WAV stem export, render sink.
+// audio_tools.cpp — C++20, Windows 10/11 x64. WASAPI mic enum, streaming WAV stems, cancellable render sink.
 #include "audio_loopback.hpp"
 #include "mf_trim.hpp"
 
@@ -11,7 +11,9 @@
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mmdeviceapi.h>
+#include <propvarutil.h>
 #include <wrl/client.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -45,22 +47,21 @@ std::vector<MicDevice> enumerateMicDevices() {
 
 namespace trim {
 namespace {
-bool writeWavFile(const std::wstring& path, const std::vector<uint8_t>& pcm) {
-    if (pcm.empty()) return false;
-    std::ofstream ofs(path, std::ios::binary | std::ios::trunc); if (!ofs) return false;
+
+void writeWavHeader(std::ofstream& ofs, uint32_t dataBytes) {
     uint8_t hdr[44]{};
     auto w32 = [&](size_t o, uint32_t v) { std::memcpy(hdr + o, &v, 4); };
     auto w16 = [&](size_t o, uint16_t v) { std::memcpy(hdr + o, &v, 2); };
-    const uint32_t sz = static_cast<uint32_t>(pcm.size());
-    std::memcpy(hdr, "RIFF", 4); w32(4, sz + 36); std::memcpy(hdr + 8, "WAVEfmt ", 8);
+    std::memcpy(hdr, "RIFF", 4); w32(4, dataBytes + 36); std::memcpy(hdr + 8, "WAVEfmt ", 8);
     w32(16, 16); w16(20, 1); w16(22, 2); w32(24, 48000); w32(28, 192000); w16(32, 4); w16(34, 16);
-    std::memcpy(hdr + 36, "data", 4); w32(40, sz);
-    ofs.write(reinterpret_cast<const char*>(hdr), 44); ofs.write(reinterpret_cast<const char*>(pcm.data()), pcm.size());
-    return ofs.good();
+    std::memcpy(hdr + 36, "data", 4); w32(40, dataBytes);
+    ofs.seekp(0, std::ios::beg);
+    ofs.write(reinterpret_cast<const char*>(hdr), 44);
 }
+
 } // namespace
 
-int exportAudioStemsWav(const std::wstring& mp4Path) {
+int exportAudioStemsWav(const std::wstring& mp4Path, double inSec, double outSec) {
     if (mp4Path.empty()) return 0;
     Microsoft::WRL::ComPtr<IMFSourceReader> reader;
     if (FAILED(MFCreateSourceReaderFromURL(mp4Path.c_str(), nullptr, &reader))) return 0;
@@ -77,33 +78,67 @@ int exportAudioStemsWav(const std::wstring& mp4Path) {
     if (audStreams.empty()) return 0;
     for (DWORD i = 0; i < 8; ++i) reader->SetStreamSelection(i, FALSE);
     for (DWORD s : audStreams) reader->SetStreamSelection(s, TRUE);
-    std::vector<std::vector<uint8_t>> pcms(audStreams.size()); std::vector<bool> done(audStreams.size(), false);
+
+    const bool hasRange = (inSec > 0.05 || outSec > 0.0);
+    const int64_t in100 = static_cast<int64_t>(std::max(0.0, inSec) * 10000000.0);
+    const int64_t out100 = (outSec > inSec + 0.1) ? static_cast<int64_t>(outSec * 10000000.0) : INT64_MAX;
+    if (inSec > 0.05) {
+        PROPVARIANT sp{}; InitPropVariantFromInt64(in100, &sp);
+        reader->SetCurrentPosition(GUID_NULL, sp); PropVariantClear(&sp);
+    }
+
+    const std::filesystem::path src(mp4Path), stem = src.parent_path() / src.stem();
+    std::vector<std::ofstream> files(audStreams.size());
+    std::vector<std::wstring> paths(audStreams.size());
+    std::vector<uint32_t> bytesWritten(audStreams.size(), 0);
+    std::vector<bool> done(audStreams.size(), false);
+    for (size_t k = 0; k < audStreams.size(); ++k) {
+        const wchar_t* tag = (audStreams.size() == 1) ? L"_audio.wav" : (k == 0 ? L"_game.wav" : L"_mic.wav");
+        paths[k] = stem.wstring() + tag;
+        files[k].open(paths[k], std::ios::binary | std::ios::trunc);
+        if (files[k]) writeWavHeader(files[k], 0); else done[k] = true;
+    }
+
     auto allDone = [&]() { for (bool d : done) if (!d) return false; return true; };
     for (int iter = 0; iter < 500000 && !allDone(); ++iter) {
         DWORD strm = 0, fl = 0; LONGLONG ts = 0; Microsoft::WRL::ComPtr<IMFSample> samp;
         if (FAILED(reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_ANY_STREAM), 0, &strm, &fl, &ts, &samp))) break;
-        if (fl & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) {
-            bool hit = false; for (size_t k = 0; k < audStreams.size(); ++k) if (strm == audStreams[k]) { done[k] = true; hit = true; }
+        if ((fl & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) || (hasRange && samp && ts > out100)) {
+            bool hit = false; for (size_t k = 0; k < audStreams.size(); ++k) if (strm == audStreams[k]) { done[k] = true; reader->SetStreamSelection(strm, FALSE); hit = true; }
             if (!hit || (fl & MF_SOURCE_READERF_ERROR)) break;
             continue;
         }
-        if (!samp) continue;
+        if (!samp || (hasRange && ts < in100 - 200000LL)) continue;
         Microsoft::WRL::ComPtr<IMFMediaBuffer> buf; BYTE* p = nullptr; DWORD len = 0;
         if (FAILED(samp->ConvertToContiguousBuffer(&buf)) || FAILED(buf->Lock(&p, nullptr, &len))) continue;
-        for (size_t k = 0; k < audStreams.size(); ++k) if (strm == audStreams[k]) pcms[k].insert(pcms[k].end(), p, p + len);
+        for (size_t k = 0; k < audStreams.size(); ++k) {
+            if (strm == audStreams[k] && files[k]) {
+                files[k].write(reinterpret_cast<const char*>(p), len);
+                bytesWritten[k] += len;
+            }
+        }
         buf->Unlock();
     }
-    const std::filesystem::path src(mp4Path), stem = src.parent_path() / src.stem();
+
     int written = 0;
+    std::error_code ec;
     for (size_t k = 0; k < audStreams.size(); ++k) {
-        const wchar_t* tag = (audStreams.size() == 1) ? L"_audio.wav" : (k == 0 ? L"_game.wav" : L"_mic.wav");
-        if (writeWavFile(stem.wstring() + tag, pcms[k])) ++written;
+        if (files[k] && bytesWritten[k] > 0) {
+            writeWavHeader(files[k], bytesWritten[k]);
+            files[k].close();
+            ++written;
+        } else {
+            files[k].close();
+            std::filesystem::remove(paths[k], ec);
+        }
     }
     return written;
 }
+
 } // namespace trim
 
 namespace detail {
+
 bool openWasapiRender(Microsoft::WRL::ComPtr<IAudioClient>& aCli, Microsoft::WRL::ComPtr<IAudioRenderClient>& aRen, UINT32& bufFrames) {
     Microsoft::WRL::ComPtr<IMMDeviceEnumerator> en; Microsoft::WRL::ComPtr<IMMDevice> dev;
     WAVEFORMATEX wfx{WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0};
@@ -115,19 +150,28 @@ bool openWasapiRender(Microsoft::WRL::ComPtr<IAudioClient>& aCli, Microsoft::WRL
     }
     aCli->GetBufferSize(&bufFrames); aCli->GetService(IID_PPV_ARGS(&aRen)); aCli->Start(); return aRen != nullptr;
 }
-void writeWasapiStereo(IAudioClient* cli, IAudioRenderClient* ren, UINT32 bufF, const int16_t* s16, UINT32 totalF, float vol) {
-    for (UINT32 sent = 0; sent < totalF;) {
-        UINT32 pad = 0; cli->GetCurrentPadding(&pad);
+
+void writeWasapiStereo(IAudioClient* cli, IAudioRenderClient* ren, UINT32 bufF, const int16_t* s16,
+                       UINT32 totalF, float vol, const std::atomic<bool>& stopFlag) {
+    int stalls = 0;
+    for (UINT32 sent = 0; sent < totalF && !stopFlag.load(std::memory_order_relaxed);) {
+        UINT32 pad = 0;
+        if (FAILED(cli->GetCurrentPadding(&pad))) return;
         const UINT32 avail = (bufF > pad) ? (bufF - pad) : 0;
-        if (avail == 0) { std::this_thread::sleep_for(std::chrono::milliseconds(4)); continue; }
-        const UINT32 take = std::min(avail, totalF - sent); BYTE* dst = nullptr;
-        if (SUCCEEDED(ren->GetBuffer(take, &dst))) {
-            auto* d16 = reinterpret_cast<int16_t*>(dst);
-            for (UINT32 i = 0; i < take * 2; ++i) d16[i] = static_cast<int16_t>(std::clamp(static_cast<int>(s16[sent * 2 + i] * vol), -32768, 32767));
-            ren->ReleaseBuffer(take, 0);
+        if (avail == 0) {
+            if (++stalls > 120) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            continue;
         }
+        stalls = 0;
+        const UINT32 take = std::min(avail, totalF - sent); BYTE* dst = nullptr;
+        if (FAILED(ren->GetBuffer(take, &dst)) || !dst) return;
+        auto* d16 = reinterpret_cast<int16_t*>(dst);
+        for (UINT32 i = 0; i < take * 2; ++i) d16[i] = static_cast<int16_t>(std::clamp(static_cast<int>(s16[sent * 2 + i] * vol), -32768, 32767));
+        ren->ReleaseBuffer(take, 0);
         sent += take;
     }
 }
+
 } // namespace detail
 } // namespace snapback

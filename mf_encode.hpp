@@ -1,4 +1,4 @@
-// mf_encode.hpp — C++20, Windows 10/11 x64. Multi-codec hardware/software MF video & AAC encoders.
+// mf_encode.hpp — C++20, Windows 10/11 x64. Multi-codec async/sync HW & SW MF video & AAC encoders.
 #pragma once
 
 #include "clip_ring.hpp"
@@ -16,6 +16,7 @@ namespace snapback {
 struct CodecChoice {
     VideoCodec codec = VideoCodec::H264;
     bool hardware = false;
+    bool isAsync = false;
     std::wstring label = L"H.264 SW";
     Microsoft::WRL::ComPtr<IMFTransform> mft;
 };
@@ -41,13 +42,19 @@ public:
     uint32_t fps() const { return fps_; }
 
 private:
-    void pullOutputs(std::vector<EncodedPacket>& outPackets);
+    bool pullOneOutput(std::vector<EncodedPacket>& outPackets);
+    void pullSyncOutputs(std::vector<EncodedPacket>& outPackets);
+    void pumpAsyncEvents(std::vector<EncodedPacket>& outPackets, bool waitForInput, bool waitForDrain);
     void extractHeader(const uint8_t* buf, size_t len, bool& hasIdr);
 
     Microsoft::WRL::ComPtr<IMFTransform> mft_;
+    Microsoft::WRL::ComPtr<IMFMediaEventGenerator> eventGen_;
+    Microsoft::WRL::ComPtr<IMFSample> outSampPool_;
+    Microsoft::WRL::ComPtr<IMFMediaBuffer> outBufPool_;
     std::vector<uint8_t> header_;
     VideoCodec codec_ = VideoCodec::H264;
     bool isHw_ = false, isAsync_ = false, callerAllocOut_ = true;
+    int pendingInputs_ = 0;
     std::wstring label_ = L"H.264 SW";
     uint32_t width_ = 0, height_ = 0, fps_ = 60, bitrateBps_ = 10000000;
     DWORD outBufBytes_ = 0;

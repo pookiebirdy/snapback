@@ -1,8 +1,9 @@
-// disk_ring.cpp — C++20, Windows 10/11 x64. Rotating IDR-aligned GOP segment ring on disk for minimal RAM.
+// disk_ring.cpp — C++20, Windows 10/11 x64. Single-write buffered GOP disk ring with lock-free telemetry.
 #include "disk_ring.hpp"
 #include "paths.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 
@@ -10,16 +11,26 @@ namespace snapback {
 namespace {
 constexpr uint32_t kGopMagic = 0x31474253u; // 'SBG1'
 
-void writeVec(std::ofstream& os, const std::vector<EncodedPacket>& vec) {
+void appendBytes(std::vector<uint8_t>& dst, const void* src, size_t n) {
+    const size_t pos = dst.size();
+    dst.resize(pos + n);
+    if (n > 0) std::memcpy(dst.data() + pos, src, n);
+}
+
+void serializeVec(std::vector<uint8_t>& dst, const std::vector<EncodedPacket>& vec) {
     const uint32_t n = static_cast<uint32_t>(vec.size());
-    os.write(reinterpret_cast<const char*>(&n), 4);
+    appendBytes(dst, &n, 4);
     for (const auto& p : vec) {
-        const uint8_t kf = p.keyframe ? 1 : 0; const uint32_t sz = static_cast<uint32_t>(p.data.size());
-        os.write(reinterpret_cast<const char*>(&p.pts100ns), 8); os.write(reinterpret_cast<const char*>(&p.dur100ns), 8);
-        os.write(reinterpret_cast<const char*>(&kf), 1); os.write(reinterpret_cast<const char*>(&sz), 4);
-        if (sz > 0) os.write(reinterpret_cast<const char*>(p.data.data()), sz);
+        const uint8_t kf = p.keyframe ? 1 : 0;
+        const uint32_t sz = static_cast<uint32_t>(p.data.size());
+        appendBytes(dst, &p.pts100ns, 8);
+        appendBytes(dst, &p.dur100ns, 8);
+        appendBytes(dst, &kf, 1);
+        appendBytes(dst, &sz, 4);
+        if (sz > 0) appendBytes(dst, p.data.data(), sz);
     }
 }
+
 bool readVec(std::ifstream& is, std::vector<EncodedPacket>& out) {
     uint32_t n = 0; if (!is.read(reinterpret_cast<char*>(&n), 4) || n > 100000u) return false;
     for (uint32_t i = 0; i < n; ++i) {
@@ -40,6 +51,16 @@ DiskRing::~DiskRing() { clear(); }
 void DiskRing::setTempDir(std::wstring tempDir) {
     std::lock_guard<std::mutex> lk(mtx_);
     tempDir_ = tempDir.empty() ? paths::diskRingDir() : std::move(tempDir);
+    dirReady_ = false;
+}
+
+void DiskRing::updateMetricsLocked() {
+    ramBytesAtomic_.store(curRamBytes_, std::memory_order_relaxed);
+    diskBytesAtomic_.store(totalDiskBytes_, std::memory_order_relaxed);
+    if (gops_.empty() && curV_.size() < 2) { bufferedSec_.store(0.0, std::memory_order_relaxed); return; }
+    const int64_t first = !gops_.empty() ? gops_.front().startPts : curV_.front().pts100ns;
+    const int64_t last = !curV_.empty() ? curV_.back().pts100ns : gops_.back().endPts;
+    bufferedSec_.store(std::max(0.0, static_cast<double>(last - first) / 10000000.0), std::memory_order_relaxed);
 }
 
 void DiskRing::configure(int maxSeconds, size_t maxDiskBytes, VideoCodec codec, uint32_t w, uint32_t h, uint32_t fps, uint32_t bitrateBps) {
@@ -54,6 +75,7 @@ void DiskRing::configure(int maxSeconds, size_t maxDiskBytes, VideoCodec codec, 
     }
     codec_ = codec; width_ = w; height_ = h; fps_ = fps; bitrateBps_ = bitrateBps;
     pruneLocked();
+    updateMetricsLocked();
 }
 
 void DiskRing::setHeaders(std::vector<uint8_t> videoHeader, std::vector<uint8_t> aacConfig) {
@@ -64,10 +86,16 @@ void DiskRing::setHeaders(std::vector<uint8_t> videoHeader, std::vector<uint8_t>
 
 bool DiskRing::writeGopFile(const std::wstring& path, const std::vector<EncodedPacket>& v,
                             const std::vector<EncodedPacket>& a, const std::vector<EncodedPacket>& m) {
+    size_t est = 16 + (v.size() + a.size() + m.size()) * 24;
+    for (const auto& p : v) est += p.data.size();
+    for (const auto& p : a) est += p.data.size();
+    for (const auto& p : m) est += p.data.size();
+    std::vector<uint8_t> blob; blob.reserve(est);
+    appendBytes(blob, &kGopMagic, 4);
+    serializeVec(blob, v); serializeVec(blob, a); serializeVec(blob, m);
     std::ofstream os(path, std::ios::binary | std::ios::trunc);
     if (!os) return false;
-    os.write(reinterpret_cast<const char*>(&kGopMagic), 4);
-    writeVec(os, v); writeVec(os, a); writeVec(os, m);
+    os.write(reinterpret_cast<const char*>(blob.data()), static_cast<std::streamsize>(blob.size()));
     return os.good();
 }
 
@@ -81,7 +109,8 @@ bool DiskRing::readGopFile(const std::wstring& path, std::vector<EncodedPacket>&
 
 void DiskRing::flushCurrentLocked() {
     if (curV_.empty()) return;
-    std::error_code ec; std::filesystem::create_directories(tempDir_, ec);
+    std::error_code ec;
+    if (!dirReady_) { std::filesystem::create_directories(tempDir_, ec); dirReady_ = true; }
     const uint64_t seq = nextSeq_++;
     const std::wstring path = (std::filesystem::path(tempDir_) / (L"gop_" + std::to_wstring(seq) + L".sbk")).wstring();
     if (writeGopFile(path, curV_, curA_, curM_)) {
@@ -90,16 +119,29 @@ void DiskRing::flushCurrentLocked() {
         totalDiskBytes_ += sz;
     }
     std::vector<EncodedPacket>().swap(curV_); std::vector<EncodedPacket>().swap(curA_); std::vector<EncodedPacket>().swap(curM_);
-    curRamBytes_ = 0; pruneLocked();
+    curRamBytes_ = 0;
+    pruneLocked();
+    updateMetricsLocked();
 }
+
 void DiskRing::pushVideo(EncodedPacket pkt) {
     std::lock_guard<std::mutex> lk(mtx_);
     if (pkt.keyframe && !curV_.empty()) flushCurrentLocked();
     if (curV_.empty() && !pkt.keyframe) return;
     curRamBytes_ += pkt.data.size(); curV_.push_back(std::move(pkt));
+    updateMetricsLocked();
 }
-void DiskRing::pushAudio(EncodedPacket pkt) { std::lock_guard<std::mutex> lk(mtx_); if (!curV_.empty()) { curRamBytes_ += pkt.data.size(); curA_.push_back(std::move(pkt)); } }
-void DiskRing::pushMicAudio(EncodedPacket pkt) { std::lock_guard<std::mutex> lk(mtx_); if (!curV_.empty()) { curRamBytes_ += pkt.data.size(); curM_.push_back(std::move(pkt)); } }
+
+void DiskRing::pushAudio(EncodedPacket pkt) {
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (!curV_.empty()) { curRamBytes_ += pkt.data.size(); curA_.push_back(std::move(pkt)); ramBytesAtomic_.store(curRamBytes_, std::memory_order_relaxed); }
+}
+
+void DiskRing::pushMicAudio(EncodedPacket pkt) {
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (!curV_.empty()) { curRamBytes_ += pkt.data.size(); curM_.push_back(std::move(pkt)); ramBytesAtomic_.store(curRamBytes_, std::memory_order_relaxed); }
+}
+
 void DiskRing::pruneLocked() {
     if (gops_.empty()) return;
     const int64_t newest = curV_.empty() ? gops_.back().endPts : curV_.back().pts100ns;
@@ -110,10 +152,12 @@ void DiskRing::pruneLocked() {
         totalDiskBytes_ -= std::min(totalDiskBytes_, gops_.front().diskSize); gops_.pop_front();
     }
 }
+
 void DiskRing::clear() {
     std::lock_guard<std::mutex> lk(mtx_); std::error_code ec;
     for (const auto& g : gops_) std::filesystem::remove(g.path, ec);
     gops_.clear(); curV_.clear(); curA_.clear(); curM_.clear(); curRamBytes_ = totalDiskBytes_ = 0;
+    updateMetricsLocked();
 }
 
 bool DiskRing::snapshotLastSeconds(int seconds, ClipSnapshot& out) const {
@@ -140,15 +184,5 @@ bool DiskRing::snapshotLastSeconds(int seconds, ClipSnapshot& out) const {
     out.momentPeaks = extractMomentsFromPackets(out.video);
     return !out.video.empty();
 }
-
-double DiskRing::bufferedSeconds() const {
-    std::lock_guard<std::mutex> lk(mtx_);
-    if (gops_.empty() && curV_.size() < 2) return 0.0;
-    const int64_t first = !gops_.empty() ? gops_.front().startPts : curV_.front().pts100ns;
-    const int64_t last = !curV_.empty() ? curV_.back().pts100ns : gops_.back().endPts;
-    return std::max(0.0, static_cast<double>(last - first) / 10000000.0);
-}
-size_t DiskRing::ramBytes() const { std::lock_guard<std::mutex> lk(mtx_); return curRamBytes_; }
-size_t DiskRing::diskBytes() const { std::lock_guard<std::mutex> lk(mtx_); return totalDiskBytes_; }
 
 } // namespace snapback
