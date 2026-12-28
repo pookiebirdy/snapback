@@ -1,4 +1,4 @@
-// audio_loopback.hpp — C++20, Windows 10/11 x64. Resilient 7.1-aware WASAPI loopback/mic, 3-track Mix+Stems, peak meters.
+// audio_loopback.hpp — C++20, Windows 10/11 x64. Resilient 7.1-aware WASAPI loopback/mic, 3-track Mix+Stems, low-latency render.
 #pragma once
 
 #include <audioclient.h>
@@ -17,7 +17,6 @@ std::vector<MicDevice> enumerateMicDevices();
 class AudioCapturer {
 public:
     bool start(uint32_t targetPid, bool gameAudio, bool processOnly, bool captureMic, const std::wstring& micId = L"");
-    // Always fills outMix (Game + Mic blended for universal playback). When separate && game && mic, also fills isolated outGame & outMic.
     void drainPcm(std::vector<int16_t>& outMix, std::vector<int16_t>& outGame, std::vector<int16_t>& outMic,
                   bool separate, float gameVol, float micVol);
     void stop();
@@ -39,7 +38,8 @@ private:
     Microsoft::WRL::ComPtr<IAudioClient> gameCli_, micCli_;
     Microsoft::WRL::ComPtr<IAudioCaptureClient> gameCap_, micCap_;
     StreamFmt gameFmt_{}, micFmt_{};
-    bool wantGame_ = false, wantMic_ = false, procLoopback_ = false, procSawSound_ = false, micSawSound_ = false, triedMicFallback_ = false, micIsVirtual_ = false;
+    bool wantGame_ = false, wantMic_ = false, procLoopback_ = false, procSawSound_ = false;
+    bool micSawSound_ = false, triedMicFallback_ = false, micIsVirtual_ = false;
     std::wstring savedMicId_;
     int procSilentTicks_ = 0, micSilentTicks_ = 0;
     float gamePeak_ = 0.0f, micPeak_ = 0.0f;
@@ -47,9 +47,13 @@ private:
 };
 
 namespace detail {
-bool openWasapiRender(Microsoft::WRL::ComPtr<struct IAudioClient>& aCli, Microsoft::WRL::ComPtr<struct IAudioRenderClient>& aRen, UINT32& bufFrames);
-void writeWasapiStereo(struct IAudioClient* cli, struct IAudioRenderClient* ren, UINT32 bufF,
-                       const int16_t* s16, UINT32 totalF, float vol, const std::atomic<bool>& stopFlag);
+bool openWasapiRender(Microsoft::WRL::ComPtr<struct IAudioClient>& aCli,
+                      Microsoft::WRL::ComPtr<struct IAudioRenderClient>& aRen,
+                      UINT32& bufFrames, uint32_t bufferMs = 60);
+bool writeWasapiStereo(struct IAudioClient* cli, struct IAudioRenderClient* ren, UINT32 bufF,
+                       const int16_t* s16, UINT32 totalF, float vol,
+                       const std::atomic<bool>& stopFlag,
+                       const std::atomic<uint64_t>* cancelGen = nullptr, uint64_t expectedGen = 0);
 } // namespace detail
 
 } // namespace snapback

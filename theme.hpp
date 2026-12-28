@@ -1,4 +1,4 @@
-// theme.hpp — C++20, Windows 10/11 x64. Obsidian-Zinc studio palette, WCAG contrast, settling springs, formatters.
+// theme.hpp — C++20, Windows 10/11 x64. Matte Obsidian design tokens, semantic waveform colors, formatters.
 #pragma once
 
 #include "app_state.hpp"
@@ -14,19 +14,58 @@ namespace snapback::theme {
 struct AccentPreset { const wchar_t* name; Rgba color; };
 
 inline constexpr std::array<AccentPreset, 6> kAccents = {{
-    {L"Studio Cobalt", {0.231f, 0.510f, 0.965f, 1.0f}},
-    {L"Coral Flare",   {0.960f, 0.410f, 0.320f, 1.0f}},
-    {L"Prism Violet",  {0.620f, 0.390f, 0.960f, 1.0f}},
-    {L"Emerald Sync",  {0.133f, 0.773f, 0.545f, 1.0f}},
-    {L"Amber Peak",    {0.961f, 0.620f, 0.043f, 1.0f}},
-    {L"Ice Chrome",    {0.850f, 0.900f, 0.980f, 1.0f}}
+    {L"Obsidian White", {0.961f, 0.961f, 0.969f, 1.0f}},
+    {L"Studio Blue",    {0.357f, 0.616f, 0.976f, 1.0f}},
+    {L"Emerald Sync",   {0.243f, 0.812f, 0.557f, 1.0f}},
+    {L"Coral Flare",    {0.960f, 0.410f, 0.320f, 1.0f}},
+    {L"Prism Violet",   {0.620f, 0.390f, 0.960f, 1.0f}},
+    {L"Amber Peak",     {0.961f, 0.725f, 0.259f, 1.0f}}
 }};
 
+struct Metrics {
+    float topBarH = 48.0f;
+    float stagePadX = 10.0f;
+    float stagePadBottom = 10.0f;
+    float windowRadius = 14.0f;
+    float stageRadius = 14.0f;
+    float navTabH = 32.0f;
+    float navTabRadius = 9.0f;
+    float ctaH = 32.0f;
+    float ctaRadius = 10.0f;
+    float barH = 48.0f;
+    float barRadius = 13.0f;
+    float barBottomInset = 18.0f;
+    float cardRadius = 12.0f;
+    float controlRadius = 8.0f;
+    float badgeRadius = 6.0f;
+};
+
+inline constexpr Metrics kMetrics{};
+
 struct Palette {
-    Rgba bgBase, bgRail, bgSurface, bgWell, bgControl, bgControlHover, bgControlPress, bgElevated;
+    // Matte Neutral Obsidian Chrome & Surfaces
+    Rgba bgBase, bgChrome, bgFullscreen, bgRail, bgSurface, bgWell;
+    Rgba bgActivePill, bgControl, bgControlHover, bgControlPress, bgElevated;
+    Rgba bgGhostHover, bgGhostPress;
+
+    // Floating Frosted Media Bar
+    Rgba bgMediaBar, bgMediaBarHover, borderMediaBar;
+
+    // Hairlines
     Rgba borderSubtle, borderDefault, borderStrong, specTop;
+
+    // Typography & Primary Monochrome White CTA ("Save clip" / "Export Mix")
     Rgba textPrimary, textSecondary, textMuted, onAccent;
-    Rgba accent, statusOk, statusWarn, statusDanger, peakAmber;
+    Rgba ctaFill, ctaHover, ctaPress, ctaInk;
+
+    // Scrubber & Trim
+    Rgba scrubTrack, scrubHover, scrubFill, scrubKnob, trimCurtain;
+
+    // Semantic Status & Audio Waveforms (Game vs Mic)
+    Rgba accent, statusOk, statusWarn, statusDanger, dangerHoverBg, peakAmber;
+    Rgba waveGame, waveGameFill, waveGameBorder;
+    Rgba waveMic, waveMicFill, waveMicBorder;
+    Rgba waveMuted;
 };
 
 inline Rgba withAlpha(Rgba c, float a) { c.a = std::clamp(a, 0.0f, 1.0f); return c; }
@@ -49,26 +88,59 @@ inline Palette buildPalette(const StyleConfig& s) {
     Palette p{};
     p.accent = resolveAccent(s);
     const float luma = 0.2126f * p.accent.r + 0.7152f * p.accent.g + 0.0722f * p.accent.b;
-    p.onAccent = (luma > 0.58f) ? Rgba{0.043f, 0.047f, 0.059f, 1.0f} : Rgba{0.985f, 0.990f, 1.000f, 1.0f};
-    p.bgBase = {0.043f, 0.047f, 0.059f, 1.0f};
-    p.bgRail = {0.055f, 0.063f, 0.082f, 1.0f};
-    p.bgSurface = {0.075f, 0.086f, 0.114f, 1.0f};
-    p.bgWell = {0.051f, 0.059f, 0.078f, 1.0f};
-    p.bgControl = {0.102f, 0.118f, 0.157f, 1.0f};
-    p.bgControlHover = {0.138f, 0.158f, 0.210f, 1.0f};
-    p.bgControlPress = {0.080f, 0.092f, 0.124f, 1.0f};
-    p.bgElevated = {0.110f, 0.126f, 0.168f, 1.0f};
-    p.borderSubtle = {1.0f, 1.0f, 1.0f, 0.065f};
-    p.borderDefault = {1.0f, 1.0f, 1.0f, 0.115f};
-    p.borderStrong = {1.0f, 1.0f, 1.0f, 0.200f};
-    p.specTop = {1.0f, 1.0f, 1.0f, 0.11f};
-    p.textPrimary = {0.957f, 0.965f, 0.980f, 1.0f};
-    p.textSecondary = {0.616f, 0.647f, 0.720f, 1.0f};
-    p.textMuted = {0.400f, 0.435f, 0.514f, 1.0f};
-    p.statusOk = {0.133f, 0.773f, 0.545f, 1.0f};
-    p.statusWarn = {0.961f, 0.620f, 0.043f, 1.0f};
-    p.statusDanger = {0.937f, 0.267f, 0.267f, 1.0f};
-    p.peakAmber = {0.961f, 0.620f, 0.043f, 1.0f};
+    p.onAccent = (luma > 0.58f) ? Rgba{0.039f, 0.039f, 0.047f, 1.0f} : Rgba{0.985f, 0.990f, 1.000f, 1.0f};
+
+    p.bgChrome       = {0.039f, 0.039f, 0.047f, 1.0f}; // #0A0A0C
+    p.bgBase         = p.bgChrome;
+    p.bgFullscreen   = {0.000f, 0.000f, 0.000f, 1.0f}; // #000000
+    p.bgRail         = {0.055f, 0.055f, 0.067f, 1.0f}; // #0E0E11
+    p.bgSurface      = {0.071f, 0.071f, 0.082f, 1.0f}; // #121215
+    p.bgWell         = {0.086f, 0.086f, 0.102f, 1.0f}; // #16161A
+    p.bgActivePill   = {0.110f, 0.110f, 0.129f, 1.0f}; // #1C1C21
+    p.bgControl      = p.bgActivePill;
+    p.bgControlHover = {0.137f, 0.137f, 0.161f, 1.0f}; // #232329
+    p.bgControlPress = {0.094f, 0.094f, 0.114f, 1.0f}; // #18181D
+    p.bgElevated     = {0.110f, 0.110f, 0.129f, 1.0f}; // #1C1C21
+    p.bgGhostHover   = {1.0f, 1.0f, 1.0f, 0.06f};
+    p.bgGhostPress   = {1.0f, 1.0f, 1.0f, 0.10f};
+
+    p.bgMediaBar      = {0.071f, 0.071f, 0.086f, 0.80f};
+    p.bgMediaBarHover = {0.071f, 0.071f, 0.086f, 0.90f};
+    p.borderMediaBar  = {1.0f, 1.0f, 1.0f, 0.12f};
+
+    p.borderSubtle  = {1.0f, 1.0f, 1.0f, 0.065f};
+    p.borderDefault = {0.169f, 0.169f, 0.200f, 1.0f}; // #2B2B33
+    p.borderStrong  = {0.220f, 0.220f, 0.259f, 1.0f}; // #383842
+    p.specTop       = {1.0f, 1.0f, 1.0f, 0.0f};       // Flat matte obsidian
+
+    p.textPrimary   = {0.961f, 0.961f, 0.969f, 1.0f}; // #F5F5F7
+    p.textSecondary = {0.557f, 0.557f, 0.596f, 1.0f}; // #8E8E98
+    p.textMuted     = {0.361f, 0.361f, 0.400f, 1.0f}; // #5C5C66
+
+    p.ctaFill  = {0.961f, 0.961f, 0.969f, 1.0f};      // #F5F5F7
+    p.ctaHover = {1.000f, 1.000f, 1.000f, 1.0f};      // #FFFFFF
+    p.ctaPress = {0.863f, 0.863f, 0.886f, 1.0f};      // #DCDCE2
+    p.ctaInk   = {0.039f, 0.039f, 0.047f, 1.0f};      // #0A0A0C
+
+    p.scrubTrack  = {1.0f, 1.0f, 1.0f, 0.24f};
+    p.scrubHover  = {1.0f, 1.0f, 1.0f, 0.36f};
+    p.scrubFill   = {0.961f, 0.961f, 0.969f, 1.0f};
+    p.scrubKnob   = {1.000f, 1.000f, 1.000f, 1.0f};
+    p.trimCurtain = {0.024f, 0.024f, 0.031f, 0.72f};
+
+    p.statusOk      = {0.188f, 0.820f, 0.345f, 1.0f}; // #30D158
+    p.statusWarn    = {0.961f, 0.725f, 0.259f, 1.0f}; // #F5B942
+    p.statusDanger  = {0.898f, 0.282f, 0.302f, 1.0f}; // #E5484D
+    p.dangerHoverBg = {0.898f, 0.282f, 0.302f, 0.16f};
+    p.peakAmber     = {0.961f, 0.725f, 0.259f, 1.0f};
+
+    p.waveGame       = {0.357f, 0.616f, 0.976f, 1.0f}; // #5B9DF9
+    p.waveGameFill   = {0.357f, 0.616f, 0.976f, 0.16f};
+    p.waveGameBorder = {0.357f, 0.616f, 0.976f, 0.45f};
+    p.waveMic        = {0.243f, 0.812f, 0.557f, 1.0f}; // #3ECF8E
+    p.waveMicFill    = {0.243f, 0.812f, 0.557f, 0.16f};
+    p.waveMicBorder  = {0.243f, 0.812f, 0.557f, 0.45f};
+    p.waveMuted      = {0.290f, 0.290f, 0.329f, 1.0f}; // #4A4A54
     return p;
 }
 
@@ -99,6 +171,15 @@ inline std::wstring fmtDurationTenth(double sec) {
     const double rem = s - mins * 60.0;
     wchar_t buf[32]{};
     std::swprintf(buf, 32, L"%d:%04.1f", mins, rem);
+    return buf;
+}
+
+inline std::wstring fmtDurationCenti(double sec) {
+    const double s = std::max(0.0, sec);
+    const int mins = static_cast<int>(s) / 60;
+    const double rem = s - mins * 60.0;
+    wchar_t buf[32]{};
+    std::swprintf(buf, 32, L"%d:%05.2f", mins, rem);
     return buf;
 }
 

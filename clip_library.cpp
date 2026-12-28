@@ -1,12 +1,15 @@
-// clip_library.cpp — C++20, Windows 10/11 x64. Off-thread MP4 probe & 320x180 box-filtered HW thumbnail worker.
+// clip_library.cpp — C++20, Windows 10/11 x64. Off-thread MP4 probe, LRU thumbnails, persistent favorites, tray RAM release.
 #include "clip_library.hpp"
 #include "game_catalog.hpp"
 #include "mf_mux.hpp"
+#include "paths.hpp"
+#include "theme.hpp"
 
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <propvarutil.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <chrono>
@@ -20,10 +23,45 @@
 namespace snapback {
 namespace {
 
+constexpr size_t kMaxThumbQueue = 24;
+constexpr size_t kMaxCpuThumbs = 32;
+constexpr size_t kMaxFavLines = 65536;
+constexpr size_t kMaxScannedFiles = 65536;
+
 bool isMp4Ext(const std::filesystem::path& p) {
     std::wstring ext = p.extension().wstring();
     for (wchar_t& c : ext) c = static_cast<wchar_t>(std::towlower(c));
     return ext == L".mp4";
+}
+
+std::filesystem::path favoritesPath() {
+    PWSTR appData = nullptr;
+    std::filesystem::path base;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)) && appData) {
+        base = appData;
+        CoTaskMemFree(appData);
+    } else {
+        base = std::filesystem::current_path();
+    }
+    return base / paths::kAppDataDir / L"favorites.txt";
+}
+
+std::string toUtf8(const std::wstring& ws) {
+    if (ws.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), static_cast<int>(ws.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), static_cast<int>(ws.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+std::wstring fromUtf8(const std::string& s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), n);
+    return out;
 }
 
 uint32_t readBe32(const uint8_t* p) {
@@ -128,11 +166,86 @@ bool probeMp4Fast(const std::wstring& path, ClipRecord& rec) {
 
 } // namespace
 
-ClipLibrary::ClipLibrary() { worker_ = std::thread(&ClipLibrary::workerMain, this); }
+ClipLibrary::ClipLibrary() {
+    loadFavorites();
+    worker_ = std::thread(&ClipLibrary::workerMain, this);
+}
+
 ClipLibrary::~ClipLibrary() {
     stop_.store(true);
     cv_.notify_all();
     if (worker_.joinable()) worker_.join();
+}
+
+void ClipLibrary::loadFavorites() {
+    std::unordered_set<std::wstring> loaded;
+    std::ifstream ifs(favoritesPath(), std::ios::binary);
+    if (ifs) {
+        std::string line;
+        for (size_t count = 0; count < kMaxFavLines && std::getline(ifs, line); ++count) {
+            if (count == 0 && line.size() >= 3 &&
+                static_cast<unsigned char>(line[0]) == 0xEF &&
+                static_cast<unsigned char>(line[1]) == 0xBB &&
+                static_cast<unsigned char>(line[2]) == 0xBF) {
+                line.erase(0, 3);
+            }
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+            if (line.empty()) continue;
+            std::wstring wp = fromUtf8(line);
+            if (!wp.empty()) loaded.insert(std::move(wp));
+        }
+    }
+    std::lock_guard<std::mutex> lk(mtx_);
+    favorites_ = std::move(loaded);
+}
+
+void ClipLibrary::saveFavorites() const {
+    std::vector<std::wstring> snapshot;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        snapshot.reserve(favorites_.size());
+        for (const auto& p : favorites_) snapshot.push_back(p);
+    }
+    std::sort(snapshot.begin(), snapshot.end());
+    const std::filesystem::path outPath = favoritesPath();
+    std::error_code ec;
+    std::filesystem::create_directories(outPath.parent_path(), ec);
+    std::ofstream ofs(outPath, std::ios::binary | std::ios::trunc);
+    if (!ofs) return;
+    for (const auto& p : snapshot) {
+        const std::string utf8 = toUtf8(p);
+        if (!utf8.empty()) ofs << utf8 << '\n';
+    }
+}
+
+bool ClipLibrary::toggleFavorite(const std::wstring& fullPath) {
+    if (fullPath.empty()) return false;
+    bool nowFav = false;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (auto it = favorites_.find(fullPath); it != favorites_.end()) {
+            favorites_.erase(it);
+            nowFav = false;
+        } else {
+            favorites_.insert(fullPath);
+            nowFav = true;
+        }
+        if (auto mit = metaCache_.find(fullPath); mit != metaCache_.end()) {
+            mit->second.favorite = nowFav;
+        }
+    }
+    for (auto& rec : items_) {
+        if (rec.fullPath == fullPath) rec.favorite = nowFav;
+    }
+    saveFavorites();
+    ++version_;
+    return nowFav;
+}
+
+bool ClipLibrary::isFavorite(const std::wstring& fullPath) const {
+    if (fullPath.empty()) return false;
+    std::lock_guard<std::mutex> lk(mtx_);
+    return favorites_.count(fullPath) > 0;
 }
 
 bool ClipLibrary::probeMp4(const std::wstring& path, ClipRecord& rec) {
@@ -166,7 +279,8 @@ void ClipLibrary::runScanInternal(const std::wstring& rootFolder, std::vector<Cl
     if (rootFolder.empty() || !fs::exists(rootFolder, ec)) return;
 
     const fs::path rootPath(rootFolder);
-    for (fs::recursive_directory_iterator it(rootPath, ec), end; it != end && !ec; it.increment(ec)) {
+    size_t visited = 0;
+    for (fs::recursive_directory_iterator it(rootPath, ec), end; it != end && !ec && visited < kMaxScannedFiles; it.increment(ec), ++visited) {
         if (stop_.load()) return;
         if (!it->is_regular_file(ec) || !isMp4Ext(it->path())) continue;
         const std::wstring fp = it->path().wstring();
@@ -198,6 +312,11 @@ void ClipLibrary::runScanInternal(const std::wstring& rootFolder, std::vector<Cl
             wchar_t dbuf[32]{}; wcsftime(dbuf, 32, L"%b %d %H:%M", &tmv);
             rec.dateLabel = dbuf;
             probeMp4(fp, rec);
+            rec.durLabel = theme::fmtDuration(rec.durationSec);
+            rec.sizeLabel = theme::fmtBytes(rec.sizeBytes);
+            rec.metaLabel = rec.height > 0
+                ? (rec.dateLabel + L" \u00B7 " + std::to_wstring(rec.height) + L"p")
+                : rec.dateLabel;
             std::lock_guard<std::mutex> lk(mtx_);
             metaCache_[fp] = rec;
         }
@@ -208,6 +327,9 @@ void ClipLibrary::runScanInternal(const std::wstring& rootFolder, std::vector<Cl
     std::sort(outItems.begin(), outItems.end(), [](const ClipRecord& a, const ClipRecord& b) { return a.mtimeEpoch > b.mtimeEpoch; });
 
     std::lock_guard<std::mutex> lk(mtx_);
+    for (auto& rec : outItems) {
+        rec.favorite = (favorites_.count(rec.fullPath) > 0);
+    }
     for (auto it = metaCache_.begin(); it != metaCache_.end();) {
         if (!alive.count(it->first)) it = metaCache_.erase(it);
         else ++it;
@@ -234,6 +356,9 @@ bool ClipLibrary::pollUpdates() {
     if (scanResultReady_) {
         items_ = std::move(stagedItems_);
         games_ = std::move(stagedGames_);
+        for (auto& rec : items_) {
+            rec.favorite = (favorites_.count(rec.fullPath) > 0);
+        }
         scanResultReady_ = false;
         ++version_;
         changed = true;
@@ -267,42 +392,45 @@ ClipLibrary::CpuThumb ClipLibrary::decodeThumbCpu(const std::wstring& fullPath, 
         if (SUCCEEDED(samp->ConvertToContiguousBuffer(&buf))) {
             BYTE* ptr = nullptr; DWORD len = 0;
             const uint32_t absPitch = static_cast<uint32_t>(std::abs(stride)) ? static_cast<uint32_t>(std::abs(stride)) : w * 4;
-            if (SUCCEEDED(buf->Lock(&ptr, nullptr, &len)) && len >= absPitch * h) {
-                const bool flipY = (stride < 0);
-                auto rowPtr = [&](uint32_t y) -> const uint8_t* {
-                    const uint32_t sy = flipY ? (h - 1 - y) : y;
-                    return ptr + static_cast<size_t>(sy) * absPitch;
-                };
-                uint64_t lumaSum = 0;
-                for (uint32_t s = 0; s < 32; ++s) {
-                    const uint8_t* px = rowPtr((s * h) / 32) + ((s * 7) % w) * 4;
-                    lumaSum += px[0] + px[1] + px[2];
-                }
-                if (lumaSum < 384 && tries < 5) { buf->Unlock(); continue; }
-                constexpr uint32_t tw = 320, th = 180;
-                CpuThumb ct{tw, th, std::vector<uint8_t>(tw * th * 4)};
-                // Fast 2x2 supersampled box filter for crisp non-aliased thumbnails
-                for (uint32_t y = 0; y < th; ++y) {
-                    const uint32_t sy0 = (y * h) / th;
-                    const uint32_t sy1 = std::min(h - 1, sy0 + std::max(1u, h / (th * 2)));
-                    const uint8_t* r0 = rowPtr(sy0);
-                    const uint8_t* r1 = rowPtr(sy1);
-                    for (uint32_t x = 0; x < tw; ++x) {
-                        const uint32_t sx0 = (x * w) / tw;
-                        const uint32_t sx1 = std::min(w - 1, sx0 + std::max(1u, w / (tw * 2)));
-                        const uint8_t* p00 = r0 + sx0 * 4; const uint8_t* p01 = r0 + sx1 * 4;
-                        const uint8_t* p10 = r1 + sx0 * 4; const uint8_t* p11 = r1 + sx1 * 4;
-                        uint8_t* dst = &ct.bgra[(y * tw + x) * 4];
-                        dst[0] = static_cast<uint8_t>((p00[0] + p01[0] + p10[0] + p11[0]) >> 2);
-                        dst[1] = static_cast<uint8_t>((p00[1] + p01[1] + p10[1] + p11[1]) >> 2);
-                        dst[2] = static_cast<uint8_t>((p00[2] + p01[2] + p10[2] + p11[2]) >> 2);
-                        dst[3] = 255;
+            if (SUCCEEDED(buf->Lock(&ptr, nullptr, &len))) {
+                const uint64_t needBytes = static_cast<uint64_t>(absPitch) * h;
+                if (ptr && len >= needBytes) {
+                    const bool flipY = (stride < 0);
+                    auto rowPtr = [&](uint32_t y) -> const uint8_t* {
+                        const uint32_t sy = flipY ? (h - 1 - y) : y;
+                        return ptr + static_cast<size_t>(sy) * absPitch;
+                    };
+                    uint64_t lumaSum = 0;
+                    for (uint32_t s = 0; s < 32; ++s) {
+                        const uint8_t* px = rowPtr((s * h) / 32) + ((s * 7) % w) * 4;
+                        lumaSum += px[0] + px[1] + px[2];
                     }
+                    if (lumaSum < 384 && tries < 5) { buf->Unlock(); continue; }
+                    constexpr uint32_t tw = 320, th = 180;
+                    CpuThumb ct{tw, th, std::vector<uint8_t>(tw * th * 4)};
+                    // Fast 2x2 supersampled box filter for crisp non-aliased thumbnails
+                    for (uint32_t y = 0; y < th; ++y) {
+                        const uint32_t sy0 = (y * h) / th;
+                        const uint32_t sy1 = std::min(h - 1, sy0 + std::max(1u, h / (th * 2)));
+                        const uint8_t* r0 = rowPtr(sy0);
+                        const uint8_t* r1 = rowPtr(sy1);
+                        for (uint32_t x = 0; x < tw; ++x) {
+                            const uint32_t sx0 = (x * w) / tw;
+                            const uint32_t sx1 = std::min(w - 1, sx0 + std::max(1u, w / (tw * 2)));
+                            const uint8_t* p00 = r0 + sx0 * 4; const uint8_t* p01 = r0 + sx1 * 4;
+                            const uint8_t* p10 = r1 + sx0 * 4; const uint8_t* p11 = r1 + sx1 * 4;
+                            uint8_t* dst = &ct.bgra[(y * tw + x) * 4];
+                            dst[0] = static_cast<uint8_t>((p00[0] + p01[0] + p10[0] + p11[0]) >> 2);
+                            dst[1] = static_cast<uint8_t>((p00[1] + p01[1] + p10[1] + p11[1]) >> 2);
+                            dst[2] = static_cast<uint8_t>((p00[2] + p01[2] + p10[2] + p11[2]) >> 2);
+                            dst[3] = 255;
+                        }
+                    }
+                    buf->Unlock();
+                    return ct;
                 }
                 buf->Unlock();
-                return ct;
             }
-            buf->Unlock();
         }
     }
     return {};
@@ -335,7 +463,9 @@ void ClipLibrary::workerMain() {
             {
                 std::lock_guard<std::mutex> lk(mtx_);
                 if (!ct.bgra.empty()) {
-                    if (cpuThumbs_.size() >= 96) cpuThumbs_.clear();
+                    while (cpuThumbs_.size() >= kMaxCpuThumbs) {
+                        cpuThumbs_.erase(cpuThumbs_.begin());
+                    }
                     cpuThumbs_[thumbJob.first] = std::move(ct);
                 }
                 thumbQueued_.erase(thumbJob.first);
@@ -348,31 +478,78 @@ void ClipLibrary::workerMain() {
 
 ID2D1Bitmap1* ClipLibrary::getOrLoadThumb(ID2D1DeviceContext* dc, const std::wstring& fullPath) {
     if (!dc || fullPath.empty()) return nullptr;
-    if (auto it = gpuThumbs_.find(fullPath); it != gpuThumbs_.end()) return it->second.Get();
+    if (auto it = gpuThumbs_.find(fullPath); it != gpuThumbs_.end()) {
+        if (it->second.lruIt != gpuLru_.begin()) {
+            gpuLru_.splice(gpuLru_.begin(), gpuLru_, it->second.lruIt);
+        }
+        return it->second.bmp.Get();
+    }
 
     CpuThumb ready{};
     bool haveCpu = false;
+    bool deferredUpload = false;
     {
         std::lock_guard<std::mutex> lk(mtx_);
         if (auto cit = cpuThumbs_.find(fullPath); cit != cpuThumbs_.end()) {
-            ready = cit->second; haveCpu = true;
+            if (uploadsThisFrame_ < 3) {
+                ready = std::move(cit->second);
+                cpuThumbs_.erase(cit);
+                haveCpu = true;
+            } else {
+                deferredUpload = true;
+            }
         } else if (thumbQueued_.insert(fullPath).second) {
             double dur = 0.0;
             if (auto mit = metaCache_.find(fullPath); mit != metaCache_.end()) dur = mit->second.durationSec;
-            thumbQueue_.push_back({fullPath, dur});
+            thumbQueue_.push_front({fullPath, dur});
+            while (thumbQueue_.size() > kMaxThumbQueue) {
+                thumbQueued_.erase(thumbQueue_.back().first);
+                thumbQueue_.pop_back();
+            }
             cv_.notify_one();
         }
     }
-    if (!haveCpu || ready.bgra.empty() || uploadsThisFrame_ >= 3) return nullptr;
+    if (deferredUpload) {
+        anyDirty_.store(true, std::memory_order_relaxed);
+        return nullptr;
+    }
+    if (!haveCpu || ready.bgra.empty()) return nullptr;
     ++uploadsThisFrame_;
 
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> bmp;
     const D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
         D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
-    dc->CreateBitmap(D2D1::SizeU(ready.w, ready.h), ready.bgra.data(), ready.w * 4, &bp, &bmp);
-    if (gpuThumbs_.size() >= 96) gpuThumbs_.clear();
-    gpuThumbs_[fullPath] = bmp;
-    return bmp.Get();
+    if (FAILED(dc->CreateBitmap(D2D1::SizeU(ready.w, ready.h), ready.bgra.data(), ready.w * 4, &bp, &bmp)) || !bmp) {
+        return nullptr;
+    }
+
+    while (gpuThumbs_.size() >= kMaxGpuThumbs && !gpuLru_.empty()) {
+        gpuThumbs_.erase(gpuLru_.back());
+        gpuLru_.pop_back();
+    }
+    gpuLru_.push_front(fullPath);
+    auto [insIt, inserted] = gpuThumbs_.emplace(fullPath, GpuThumbEntry{bmp, gpuLru_.begin()});
+    (void)inserted;
+    return insIt->second.bmp.Get();
+}
+
+void ClipLibrary::clearThumbs() {
+    gpuThumbs_.clear();
+    gpuLru_.clear();
+    uploadsThisFrame_ = 0;
+}
+
+void ClipLibrary::releaseForTray() {
+    std::unordered_map<std::wstring, GpuThumbEntry>{}.swap(gpuThumbs_);
+    gpuLru_.clear();
+    uploadsThisFrame_ = 0;
+    std::lock_guard<std::mutex> lk(mtx_);
+    std::unordered_map<std::wstring, CpuThumb>{}.swap(cpuThumbs_);
+    std::deque<std::pair<std::wstring, double>>{}.swap(thumbQueue_);
+    std::unordered_set<std::wstring>{}.swap(thumbQueued_);
+    std::vector<ClipRecord>{}.swap(stagedItems_);
+    std::vector<std::wstring>{}.swap(stagedGames_);
+    scanResultReady_ = false;
 }
 
 bool ClipLibrary::deleteClip(const std::wstring& fullPath) {
@@ -380,10 +557,18 @@ bool ClipLibrary::deleteClip(const std::wstring& fullPath) {
     const bool ok = std::filesystem::remove(fullPath, ec);
     std::filesystem::remove(fullPath + L".moments", ec);
     if (ok) {
-        gpuThumbs_.erase(fullPath);
-        std::lock_guard<std::mutex> lk(mtx_);
-        cpuThumbs_.erase(fullPath);
-        metaCache_.erase(fullPath);
+        if (auto it = gpuThumbs_.find(fullPath); it != gpuThumbs_.end()) {
+            gpuLru_.erase(it->second.lruIt);
+            gpuThumbs_.erase(it);
+        }
+        bool favRemoved = false;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            cpuThumbs_.erase(fullPath);
+            metaCache_.erase(fullPath);
+            favRemoved = (favorites_.erase(fullPath) > 0);
+        }
+        if (favRemoved) saveFavorites();
     }
     return ok;
 }

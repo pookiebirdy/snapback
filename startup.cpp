@@ -46,25 +46,41 @@ void openFolderInExplorer(const std::wstring& folderPath, const std::wstring& se
 }
 
 bool TrayIcon::init(HWND hwnd, HINSTANCE inst, const std::wstring& tip) {
-    nid_ = {}; nid_.cbSize = sizeof(nid_); nid_.hWnd = hwnd; nid_.uID = 1;
-    nid_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP; nid_.uCallbackMessage = paths::kTrayCallbackMsg;
+    shutdown();
+    nid_.cbSize = sizeof(nid_);
+    nid_.hWnd = hwnd;
+    nid_.uID = 1;
+    nid_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid_.uCallbackMessage = paths::kTrayCallbackMsg;
     nid_.hIcon = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
-    if (!nid_.hIcon) nid_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    if (!nid_.hIcon) {
+        if (HICON fallback = LoadIconW(nullptr, IDI_APPLICATION)) {
+            nid_.hIcon = CopyIcon(fallback);
+        }
+    }
     wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_DELETE, &nid_);
     added_ = (Shell_NotifyIconW(NIM_ADD, &nid_) != FALSE);
+    if (!added_ && nid_.hIcon) {
+        DestroyIcon(nid_.hIcon);
+        nid_.hIcon = nullptr;
+    }
     return added_;
 }
 
 void TrayIcon::updateTip(const std::wstring& tip) {
     if (!added_) return;
-    nid_.uFlags = NIF_TIP; wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE); Shell_NotifyIconW(NIM_MODIFY, &nid_);
+    nid_.uFlags = NIF_TIP;
+    wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &nid_);
 }
 
 void TrayIcon::showBalloon(const std::wstring& title, const std::wstring& body) {
     if (!added_) return;
-    nid_.uFlags = NIF_INFO; nid_.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
-    wcsncpy_s(nid_.szInfoTitle, title.c_str(), _TRUNCATE); wcsncpy_s(nid_.szInfo, body.c_str(), _TRUNCATE);
+    nid_.uFlags = NIF_INFO;
+    nid_.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+    wcsncpy_s(nid_.szInfoTitle, title.c_str(), _TRUNCATE);
+    wcsncpy_s(nid_.szInfo, body.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid_);
 }
 
@@ -73,13 +89,17 @@ TrayCommand TrayIcon::handleMessage(HWND hwnd, LPARAM lp) {
     if (ev == WM_LBUTTONDBLCLK || ev == WM_LBUTTONUP || ev == NIN_SELECT || ev == NIN_KEYSELECT) return TrayCommand::ShowWindow;
     if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
         HMENU menu = CreatePopupMenu();
+        if (!menu) return TrayCommand::None;
         AppendMenuW(menu, MF_STRING, 1, L"Show Snapback");
         AppendMenuW(menu, MF_STRING, 2, L"Snap Clip Now");
         AppendMenuW(menu, MF_STRING, 3, L"Open Clips Folder");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, 4, L"Quit Snapback");
-        POINT pt{}; GetCursorPos(&pt); SetForegroundWindow(hwnd);
+        POINT pt{};
+        GetCursorPos(&pt);
+        SetForegroundWindow(hwnd);
         const UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, nullptr);
+        PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
         if (cmd == 1) return TrayCommand::ShowWindow;
         if (cmd == 2) return TrayCommand::ClipNow;
@@ -89,6 +109,15 @@ TrayCommand TrayIcon::handleMessage(HWND hwnd, LPARAM lp) {
     return TrayCommand::None;
 }
 
-void TrayIcon::shutdown() { if (added_) { Shell_NotifyIconW(NIM_DELETE, &nid_); added_ = false; } }
+void TrayIcon::shutdown() {
+    if (added_) {
+        Shell_NotifyIconW(NIM_DELETE, &nid_);
+        added_ = false;
+    }
+    if (nid_.hIcon) {
+        DestroyIcon(nid_.hIcon);
+    }
+    nid_ = {};
+}
 
 } // namespace snapback::startup

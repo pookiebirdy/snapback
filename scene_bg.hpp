@@ -19,6 +19,7 @@ public:
     void waitFrameReady(uint32_t timeoutMs = 16);
     bool present(bool vsync);
     bool isOccluded();
+    bool deviceLost() const { return deviceLost_; }
     void shutdown();
 
     ID3D11Device* device() const { return device_.Get(); }
@@ -32,8 +33,9 @@ private:
 
     HWND hwnd_ = nullptr;
     uint32_t width_ = 1, height_ = 1;
-    float cornerRadiusPx_ = 12.0f;
+    float cornerRadiusPx_ = 14.0f;
     bool occluded_ = false;
+    bool deviceLost_ = false;
     HANDLE frameWaitable_ = nullptr;
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;

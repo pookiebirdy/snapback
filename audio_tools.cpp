@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -151,38 +152,96 @@ int exportAudioStemsWav(const std::wstring& mp4Path, double inSec, double outSec
 
 namespace detail {
 
-bool openWasapiRender(Microsoft::WRL::ComPtr<IAudioClient>& aCli, Microsoft::WRL::ComPtr<IAudioRenderClient>& aRen, UINT32& bufFrames) {
-    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> en; Microsoft::WRL::ComPtr<IMMDevice> dev;
+bool openWasapiRender(Microsoft::WRL::ComPtr<IAudioClient>& aCli,
+                      Microsoft::WRL::ComPtr<IAudioRenderClient>& aRen,
+                      UINT32& bufFrames, uint32_t bufferMs) {
+    aCli.Reset();
+    aRen.Reset();
+    bufFrames = 0;
+
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> en;
+    Microsoft::WRL::ComPtr<IMMDevice> dev;
     WAVEFORMATEX wfx{WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0};
+    const uint32_t clampedMs = std::clamp(bufferMs, 20u, 500u);
+    const REFERENCE_TIME hnsDur = static_cast<REFERENCE_TIME>(clampedMs) * 10000LL;
+
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) ||
         FAILED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) ||
-        FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(aCli.ReleaseAndGetAddressOf()))) ||
-        FAILED(aCli->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 2000000, 0, &wfx, nullptr))) {
-        aCli.Reset(); return false;
+        FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                             reinterpret_cast<void**>(aCli.ReleaseAndGetAddressOf()))) ||
+        FAILED(aCli->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                                hnsDur, 0, &wfx, nullptr))) {
+        aCli.Reset();
+        return false;
     }
-    aCli->GetBufferSize(&bufFrames); aCli->GetService(IID_PPV_ARGS(&aRen)); aCli->Start(); return aRen != nullptr;
+
+    if (FAILED(aCli->GetBufferSize(&bufFrames)) || bufFrames == 0 ||
+        FAILED(aCli->GetService(IID_PPV_ARGS(&aRen))) || !aRen) {
+        aRen.Reset();
+        aCli.Reset();
+        bufFrames = 0;
+        return false;
+    }
+    return true;
 }
 
-void writeWasapiStereo(IAudioClient* cli, IAudioRenderClient* ren, UINT32 bufF, const int16_t* s16,
-                       UINT32 totalF, float vol, const std::atomic<bool>& stopFlag) {
+bool writeWasapiStereo(IAudioClient* cli, IAudioRenderClient* ren, UINT32 bufF,
+                       const int16_t* s16, UINT32 totalF, float vol,
+                       const std::atomic<bool>& stopFlag,
+                       const std::atomic<uint64_t>* cancelGen, uint64_t expectedGen) {
+    if (!cli || !ren || !s16 || bufF == 0) return false;
+    if (totalF == 0) return true;
+
+    auto cancelled = [&]() -> bool {
+        return stopFlag.load(std::memory_order_relaxed) ||
+               (cancelGen != nullptr && cancelGen->load(std::memory_order_relaxed) != expectedGen);
+    };
+
+    const bool unityGain = std::abs(vol - 1.0f) < 0.001f;
+    const bool mutedGain = vol <= 0.0001f;
     int stalls = 0;
-    for (UINT32 sent = 0; sent < totalF && !stopFlag.load(std::memory_order_relaxed);) {
+
+    for (UINT32 sent = 0; sent < totalF;) {
+        if (cancelled()) return false;
+
         UINT32 pad = 0;
-        if (FAILED(cli->GetCurrentPadding(&pad))) return;
+        const HRESULT hrPad = cli->GetCurrentPadding(&pad);
+        if (FAILED(hrPad) || hrPad == AUDCLNT_E_DEVICE_INVALIDATED) return false;
+
         const UINT32 avail = (bufF > pad) ? (bufF - pad) : 0;
         if (avail == 0) {
-            if (++stalls > 120) return;
-            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            if (++stalls > 80) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }
         stalls = 0;
-        const UINT32 take = std::min(avail, totalF - sent); BYTE* dst = nullptr;
-        if (FAILED(ren->GetBuffer(take, &dst)) || !dst) return;
+
+        const UINT32 take = std::min(avail, totalF - sent);
+        BYTE* dst = nullptr;
+        const HRESULT hrBuf = ren->GetBuffer(take, &dst);
+        if (FAILED(hrBuf) || hrBuf == AUDCLNT_E_DEVICE_INVALIDATED || !dst) return false;
+
         auto* d16 = reinterpret_cast<int16_t*>(dst);
-        for (UINT32 i = 0; i < take * 2; ++i) d16[i] = static_cast<int16_t>(std::clamp(static_cast<int>(s16[sent * 2 + i] * vol), -32768, 32767));
-        ren->ReleaseBuffer(take, 0);
+        const size_t base = static_cast<size_t>(sent) * 2;
+        if (unityGain) {
+            std::memcpy(d16, s16 + base, static_cast<size_t>(take) * 4);
+        } else if (mutedGain) {
+            std::memset(d16, 0, static_cast<size_t>(take) * 4);
+        } else {
+            const size_t nSamples = static_cast<size_t>(take) * 2;
+            for (size_t i = 0; i < nSamples; ++i) {
+                const float scaled = static_cast<float>(s16[base + i]) * vol;
+                const int rounded = static_cast<int>(scaled >= 0.0f ? (scaled + 0.5f) : (scaled - 0.5f));
+                d16[i] = static_cast<int16_t>(std::clamp(rounded, -32768, 32767));
+            }
+        }
+
+        const HRESULT hrRel = ren->ReleaseBuffer(take, 0);
+        if (FAILED(hrRel) || hrRel == AUDCLNT_E_DEVICE_INVALIDATED) return false;
         sent += take;
     }
+    return true;
 }
 
 } // namespace detail

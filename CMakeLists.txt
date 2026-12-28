@@ -1,4 +1,4 @@
-# CMakeLists.txt — CMake 3.20+, Windows 10/11 x64, builds Snapback WIN32 app and snapback_tests.
+# CMakeLists.txt — CMake 3.20+, Windows 10/11 x64, builds Snapback WIN32 app, SnapbackSetup, and snapback_tests.
 cmake_minimum_required(VERSION 3.20)
 project(Snapback LANGUAGES CXX)
 
@@ -25,6 +25,8 @@ set(SNAPBACK_CORE_SRCS
     wgc_capture.cpp
     audio_loopback.cpp
     audio_tools.cpp
+    audio_waveform.cpp
+    thumb_strip.cpp
     clip_engine.cpp
     clip_worker.cpp
     clip_library.cpp
@@ -53,6 +55,7 @@ set(SNAPBACK_HDRS
     app_state.hpp
     paths.hpp
     theme.hpp
+    ui_anim.hpp
     settings.hpp
     startup.hpp
     game_catalog.hpp
@@ -69,6 +72,8 @@ set(SNAPBACK_HDRS
     dxgi_dup.hpp
     wgc_capture.hpp
     audio_loopback.hpp
+    audio_waveform.hpp
+    thumb_strip.hpp
     clip_engine.hpp
     clip_library.hpp
     clip_player.hpp
