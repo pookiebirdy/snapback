@@ -766,11 +766,11 @@ bool ClipExporter::consumeResult(std::wstring& outMessage, bool& outRefreshClips
 }
 
 void playSnapChime() {
-    // Crisp stereo 2-note crystalline chime (A5 -> E6 with warm harmonic tail & subtle stereo shimmer)
+    // Tactile hardware snap: tight muted mechanical click + warm low-mid wood/felt pluck (quiet, organic, ~230 ms)
     static const std::vector<uint8_t> kWav = []() {
         constexpr uint32_t sr = 48000;
         constexpr uint32_t ch = 2;
-        constexpr uint32_t frames = (sr * 46) / 100; // 460 ms
+        constexpr uint32_t frames = (sr * 24) / 100; // 240 ms tight & crisp
         constexpr uint32_t dataBytes = frames * ch * sizeof(int16_t);
         std::vector<uint8_t> w(44 + dataBytes, 0);
         auto w32 = [&](size_t o, uint32_t v) { std::memcpy(w.data() + o, &v, 4); };
@@ -789,33 +789,57 @@ void playSnapChime() {
         w32(40, dataBytes);
 
         constexpr double kTwoPi = 6.283185307179586;
-        auto synthNote = [](double localT, double freq, double decayRate, double stereoSign) -> double {
-            if (localT < 0.0) return 0.0;
-            const double atk = std::min(1.0, localT / 0.0045);
-            const double env = atk * std::exp(-localT * decayRate);
-            const double det = freq + stereoSign * 1.15;
-            const double f1 = std::sin(kTwoPi * det * localT);
-            const double f2 = 0.28 * std::sin(kTwoPi * (det * 2.0) * localT) * std::exp(-localT * 9.0);
-            const double f3 = 0.09 * std::sin(kTwoPi * (det * 3.0) * localT) * std::exp(-localT * 16.0);
-            return env * (f1 + f2 + f3);
+        uint32_t rng = 0x5A17C0DEu;
+        auto nextNoise = [&]() -> double {
+            rng = rng * 1664525u + 1013904223u;
+            return (static_cast<double>(rng & 0xFFFFu) / 32767.5) - 1.0;
         };
+
+        // Soft warm wood/felt tap (rapid pitch settle + fast harmonic damping, zero harsh highs)
+        auto woodTap = [](double lt, double baseHz, double bendHz, double decay) -> double {
+            if (lt < 0.0) return 0.0;
+            const double atk = std::min(1.0, lt / 0.0022);
+            const double env = atk * std::exp(-lt * decay);
+            const double phase = kTwoPi * (baseHz * lt + (bendHz / 110.0) * (1.0 - std::exp(-lt * 110.0)));
+            const double f1 = std::sin(phase);
+            const double f2 = 0.22 * std::sin(phase * 2.0) * std::exp(-lt * 48.0);
+            const double body = 0.14 * std::sin(phase * 0.5) * std::exp(-lt * 22.0);
+            return env * (f1 + f2 + body);
+        };
+
+        double lpL = 0.0, lpR = 0.0;
+        double nHpPrev = 0.0, nLp = 0.0;
+        constexpr double kMasterGain = 0.24; // Pleasant, never loud over headphones
 
         for (uint32_t i = 0; i < frames; ++i) {
             const double t = static_cast<double>(i) / static_cast<double>(sr);
-            const double tailFade = (i > frames - 960) ? (static_cast<double>(frames - i) / 960.0) : 1.0;
+            const double tailFade = (i > frames - 720) ? (static_cast<double>(frames - i) / 720.0) : 1.0;
 
-            // Note 1 (A5 = 880 Hz at 0ms) + Note 2 (E6 = 1318.51 Hz + warm E5 body at 78ms)
-            const double l1 = synthNote(t, 880.0, 10.5, -1.0);
-            const double r1 = synthNote(t, 880.0, 10.5, +1.0);
-            const double l2 = 1.12 * synthNote(t - 0.078, 1318.51, 7.8, +1.0)
-                            + 0.24 * synthNote(t - 0.078, 659.25, 9.5, -0.5);
-            const double r2 = 1.12 * synthNote(t - 0.078, 1318.51, 7.8, -1.0)
-                            + 0.24 * synthNote(t - 0.078, 659.25, 9.5, +0.5);
+            // Bandpassed micro mechanical latch transient (0..5 ms)
+            const double rawN = nextNoise();
+            const double hpN = rawN - 0.84 * nHpPrev;
+            nHpPrev = rawN;
+            nLp += 0.28 * (hpN - nLp);
+            const double latch = nLp * std::exp(-t * 420.0) * 0.42;
 
-            const double sL = std::tanh((l1 * 0.56 + l2 * 0.66) * 1.05) * 0.54 * tailFade;
-            const double sR = std::tanh((r1 * 0.56 + r2 * 0.66) * 1.05) * 0.54 * tailFade;
-            const int16_t pcmL = static_cast<int16_t>(std::clamp(sL * 32767.0, -32767.0, 32767.0));
-            const int16_t pcmR = static_cast<int16_t>(std::clamp(sR * 32767.0, -32767.0, 32767.0));
+            // Part 1 (0 ms): tactile low-mid "tk" latch body (245 -> 165 Hz)
+            const double snap1 = woodTap(t, 185.0, 125.0, 44.0) * 0.62;
+            // Part 2 (42 ms): crisp warm resonant "pop" resolve (392 Hz G4 -> 523.25 Hz C5 warm felt marimba)
+            const double snap2L = woodTap(t - 0.042, 440.0, 55.0, 21.0) * 0.78
+                                + woodTap(t - 0.044, 659.25, 22.0, 28.0) * 0.26;
+            const double snap2R = woodTap(t - 0.043, 440.0, 55.0, 21.0) * 0.78
+                                + woodTap(t - 0.042, 659.25, 22.0, 28.0) * 0.26;
+
+            // Gentle 1-pole analog warmth filter (~5.5 kHz rolloff) so it never sounds sharp or synthetic
+            const double inL = latch + snap1 + snap2L;
+            const double inR = latch * 0.92 + snap1 + snap2R;
+            lpL += 0.42 * (inL - lpL);
+            lpR += 0.42 * (inR - lpR);
+
+            const double outL = std::tanh(lpL * 1.15) * kMasterGain * tailFade;
+            const double outR = std::tanh(lpR * 1.15) * kMasterGain * tailFade;
+            const int16_t pcmL = static_cast<int16_t>(std::clamp(outL * 32767.0, -32767.0, 32767.0));
+            const int16_t pcmR = static_cast<int16_t>(std::clamp(outR * 32767.0, -32767.0, 32767.0));
             const size_t off = 44 + static_cast<size_t>(i) * 4;
             std::memcpy(w.data() + off, &pcmL, 2);
             std::memcpy(w.data() + off + 2, &pcmR, 2);
