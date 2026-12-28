@@ -683,27 +683,32 @@ void ClipExporter::launch(ExportKind kind, std::wstring src, double a, double b,
     kind_.store(kind, std::memory_order_relaxed);
     worker_ = std::thread([this, kind, src = std::move(src), a, b, c, mix]() {
         const HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        std::wstring msg;
+        std::wstring msg, outPath;
         bool refresh = false;
         if (kind == ExportKind::Trim) {
-            const bool ok = trimMp4Clip(src, uniqueOutputPath(src, L"_trim"), a, b);
+            outPath = uniqueOutputPath(src, L"_cut");
+            const bool ok = trimMp4Clip(src, outPath, a, b);
             progress_.store(ok ? 1.0f : 0.0f, std::memory_order_relaxed);
-            msg = ok ? L"Lossless trim saved" : L"Trim failed";
+            msg = ok ? L"Added cut clip to Clips" : L"Save failed";
+            if (!ok) outPath.clear();
             refresh = ok;
         } else if (kind == ExportKind::Share10Mb) {
-            const bool ok = exportMixedMp4(src, uniqueOutputPath(src, L"_10mb"), b, c,
+            outPath = uniqueOutputPath(src, L"_10mb");
+            const bool ok = exportMixedMp4(src, outPath, b, c,
                                            mix.gameVol, mix.micVol, mix.gameMute, mix.micMute,
                                            a, false, &progress_);
-            msg = ok ? L"Saved 10 MB clip" : L"10 MB export failed";
+            msg = ok ? L"Added 10 MB clip to Clips" : L"10 MB export failed";
+            if (!ok) outPath.clear();
             refresh = ok;
         } else if (kind == ExportKind::MixedExport) {
             const bool isTargetSize = (c > 0.0);
-            const std::wstring suffix = isTargetSize ? L"_10mb" : L"_mix";
-            const bool ok = exportMixedMp4(src, uniqueOutputPath(src, suffix), a, b,
+            outPath = uniqueOutputPath(src, isTargetSize ? L"_10mb" : L"_edit");
+            const bool ok = exportMixedMp4(src, outPath, a, b,
                                            mix.gameVol, mix.micVol, mix.gameMute, mix.micMute,
                                            c, mix.preserveStems, &progress_);
-            msg = ok ? (isTargetSize ? L"Saved 10 MB clip" : L"Saved mixed clip")
-                     : (isTargetSize ? L"10 MB export failed" : L"Mixed export failed");
+            msg = ok ? (isTargetSize ? L"Added 10 MB clip to Clips" : L"Added edited clip to Clips")
+                     : (isTargetSize ? L"10 MB export failed" : L"Save failed");
+            if (!ok) outPath.clear();
             refresh = ok;
         } else if (kind == ExportKind::Stems) {
             const int n = exportAudioStemsWav(src, a, b);
@@ -713,6 +718,7 @@ void ClipExporter::launch(ExportKind kind, std::wstring src, double a, double b,
         {
             std::lock_guard<std::mutex> lk(mtx_);
             resultMsg_ = std::move(msg);
+            resultPath_ = std::move(outPath);
             refreshClips_ = refresh;
             hasResult_ = true;
         }
@@ -748,10 +754,12 @@ bool ClipExporter::startStems(const std::wstring& srcPath, double inSec, double 
     return true;
 }
 
-bool ClipExporter::consumeResult(std::wstring& outMessage, bool& outRefreshClips) {
+bool ClipExporter::consumeResult(std::wstring& outMessage, bool& outRefreshClips, std::wstring* outSavedPath) {
     std::lock_guard<std::mutex> lk(mtx_);
     if (!hasResult_) return false;
     outMessage = std::move(resultMsg_);
+    if (outSavedPath) *outSavedPath = std::move(resultPath_);
+    else resultPath_.clear();
     outRefreshClips = refreshClips_;
     hasResult_ = false;
     return true;

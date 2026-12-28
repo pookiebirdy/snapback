@@ -246,6 +246,7 @@ public:
     SpringFloat transportY{0.0f};
     SpringFloat drawerSlide{0.0f};
     SpringFloat popoverFade{0.0f};
+    SpringFloat savePopoverFade{0.0f};
     SpringFloat gameMeter{0.0f};
     SpringFloat micMeter{0.0f};
     SpringFloat playGameMeter{0.0f};

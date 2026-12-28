@@ -91,6 +91,7 @@ void switchTab(AppTab nextTab, AppRuntime& rt, ClipPlayer& player) {
                                 (rt.activeTab == AppTab::Editor && nextTab == AppTab::Library);
     rt.activeTab = nextTab;
     rt.targetPopoverOpen = false;
+    rt.savePopoverOpen = false;
     rt.capturingHotkey = false;
     rt.confirmDeletePath.clear();
     rt.searchFocused = false;
@@ -249,6 +250,7 @@ void UiController::drawTopBar(D2D1_RECT_F barRc, AppSettings& cfg, AppRuntime& r
     const bool titleFire = inp && (inp->activeId == 904 && inp->released && titleHov);
     if (titleFire) {
         rt.targetPopoverOpen = !rt.targetPopoverOpen;
+        if (rt.targetPopoverOpen) rt.savePopoverOpen = false;
         if (inp->openDropdownId == 100) inp->openDropdownId = 0;
     }
 
@@ -271,51 +273,35 @@ void UiController::drawTopBar(D2D1_RECT_F barRc, AppSettings& cfg, AppRuntime& r
         gfx_.drawText(title, titleRc, 1, titleCol, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
-    // Right CTA pill: "Save edit" (direct mixed export) on Editor; "Save clip" (live replay) elsewhere
+    // Right CTA pill: "Save clip" when viewing/editing a clip (asks to add cut clip to Library);
+    // only shows "Save replay" on Library Grid/Settings when a game is actively buffering.
     const D2D1_RECT_F ctaRc{winW - 234.0f, 8.0f, winW - 126.0f, 40.0f};
+    const ClipRecord* openRec = findClipByPath(lib, rt.selectedClipPath);
+    const bool onActiveClip = (openRec != nullptr) &&
+                              (rt.activeTab == AppTab::Editor || (rt.activeTab == AppTab::Library && !rt.libraryGridMode));
+    if (!onActiveClip) rt.savePopoverOpen = false;
+
     if (rt.savedToastTimer > 0.0f) {
         drawSavedPill(gfx_, pal, ctaRc, rt.savedToastTimer);
-    } else if (rt.activeTab == AppTab::Editor) {
-        const ClipRecord* rec = findClipByPath(lib, rt.selectedClipPath);
+    } else if (onActiveClip) {
         const bool busy = exporter.isBusy();
         const int pct = std::clamp(static_cast<int>(std::round(exporter.progress() * 100.0f)), 0, 100);
         wchar_t busyBuf[32]{};
-        std::swprintf(busyBuf, 32, L"Saving %d%%...", pct);
-        const std::wstring ctaLabel = busy ? std::wstring(busyBuf) : std::wstring(L"Save edit");
-        const bool canExport = (rec != nullptr && !busy);
-        if (widgets_.button(905, ctaRc, ctaLabel, BtnStyle::WhiteCta, canExport, L"", IconKind::Export)) {
-            const double dur = (player.isOpen() && player.currentPath() == rec->fullPath && player.durationSec() > 0.1)
-                ? player.durationSec()
-                : rec->durationSec;
-            const double inS = std::clamp(static_cast<double>(rt.trimInNorm) * dur, 0.0, dur);
-            const double outS = std::clamp(static_cast<double>(rt.trimOutNorm) * dur, inS, dur);
-            const bool anySolo = rt.editorGameSolo || rt.editorMicSolo;
-            trim::MixSettings mix{};
-            mix.gameVol = rt.editorGameGain;
-            mix.micVol = rt.editorMicGain;
-            mix.gameMute = rt.editorGameMute || (anySolo && !rt.editorGameSolo);
-            mix.micMute = rt.editorMicMute || (anySolo && !rt.editorMicSolo);
-            mix.preserveStems = rt.preserveStemsOnMix;
-            if (exporter.startMixedExport(rec->fullPath, inS, outS, mix, 0.0)) {
-                rt.toast = {L"Saving edited clip...", 2.0f, 2.0f};
-                rt.motion.toast.show(2.0f, rt.motion.enabled());
+        std::swprintf(busyBuf, 32, L"Saving %d%%", pct);
+        const std::wstring ctaLabel = busy ? std::wstring(busyBuf) : std::wstring(L"Save clip");
+        if (widgets_.button(905, ctaRc, ctaLabel, BtnStyle::WhiteCta, !busy, L"", IconKind::SaveClip)) {
+            rt.savePopoverOpen = !rt.savePopoverOpen;
+            if (rt.savePopoverOpen) {
+                rt.targetPopoverOpen = false;
+                if (inp && inp->openDropdownId == 100) inp->openDropdownId = 0;
             }
         }
-    } else {
-        const bool canSnap = rt.engine.capturing || rt.engine.bufferedSec >= 0.6;
-        if (widgets_.button(905, ctaRc, L"Save clip", BtnStyle::WhiteCta, true, L"", IconKind::SaveClip)) {
-            if (canSnap) {
-                res.clipNowClicked = true;
-            } else {
-                rt.targetPopoverOpen = true;
-                rt.toast = {L"Select a game window to start buffering", 2.2f, 2.2f};
-                rt.motion.toast.show(2.2f, rt.motion.enabled());
-            }
+    } else if (rt.engine.capturing || rt.engine.bufferedSec >= 0.6) {
+        if (widgets_.button(905, ctaRc, L"Save replay", BtnStyle::WhiteCta, true, L"", IconKind::SaveClip)) {
+            res.clipNowClicked = true;
         }
-        if (rt.engine.armed && rt.engine.capturing) {
-            gfx_.setColor(rt.engine.pausedOccluded ? pal.statusWarn : pal.statusOk);
-            gfx_.dc()->FillEllipse(D2D1::Ellipse({ctaRc.right - 8.0f, ctaRc.top + 8.0f}, 2.6f, 2.6f), gfx_.brush());
-        }
+        gfx_.setColor(rt.engine.pausedOccluded ? pal.statusWarn : pal.statusOk);
+        gfx_.dc()->FillEllipse(D2D1::Ellipse({ctaRc.right - 8.0f, ctaRc.top + 8.0f}, 2.6f, 2.6f), gfx_.brush());
     }
 
     // Right window caption cluster (winW-116..winW)
@@ -454,6 +440,94 @@ void UiController::drawQuickTargetPopover(D2D1_RECT_F anchorRc, AppSettings& cfg
     }
 }
 
+void UiController::drawSaveClipPopover(D2D1_RECT_F anchorRc, AppRuntime& rt, ClipLibrary& lib,
+                                       ClipPlayer& player, trim::ClipExporter& exporter, const theme::Palette& pal) {
+    const ClipRecord* rec = findClipByPath(lib, rt.selectedClipPath);
+    if (!rec) rt.savePopoverOpen = false;
+    const float open01 = rt.motion.stepSpring(rt.motion.savePopoverFade, rt.savePopoverOpen ? 1.0f : 0.0f, anim::presets::kDockFade);
+    if (open01 <= 0.01f || !rec) return;
+
+    const int audioTracks = std::max(rec->audioTracks, player.audioStreamCount());
+    const bool showStems = (audioTracks >= 2);
+    const float popW = 246.0f;
+    const float popH = showStems ? 174.0f : 142.0f;
+    UiInput* inp = widgets_.input();
+    const float winW = inp ? inp->winW : 1280.0f;
+    const float right = std::clamp(anchorRc.right, popW + 12.0f, winW - 12.0f);
+    const D2D1_RECT_F popRc{right - popW, anchorRc.bottom + 8.0f, right, anchorRc.bottom + 8.0f + popH};
+
+    if (rt.savePopoverOpen && inp && inp->pressed && !widgets_.hit(popRc) && !widgets_.hit(anchorRc)) {
+        rt.savePopoverOpen = false;
+    }
+
+    const anim::ScopedTransform xform(gfx_.dc(), anim::popoverScaleMatrix(anchorRc, false, open01, 0.96f), open01 < 0.999f);
+    gfx_.drawDropShadow(popRc, 12.0f, open01);
+    gfx_.drawSurfaceCard(popRc, 12.0f, pal, true);
+
+    const double dur = (player.isOpen() && player.currentPath() == rec->fullPath && player.durationSec() > 0.1)
+        ? player.durationSec()
+        : rec->durationSec;
+    const bool trimmed = (rt.trimInNorm > 0.004f || rt.trimOutNorm < 0.996f);
+    const double inS = trimmed ? std::clamp(static_cast<double>(rt.trimInNorm) * dur, 0.0, dur) : 0.0;
+    const double outS = trimmed ? std::clamp(static_cast<double>(rt.trimOutNorm) * dur, inS, dur) : dur;
+    const double spanS = std::max(0.1, outS - inS);
+
+    const bool anySolo = rt.editorGameSolo || rt.editorMicSolo;
+    trim::MixSettings mix{};
+    mix.gameVol = rt.editorGameGain;
+    mix.micVol = rt.editorMicGain;
+    mix.gameMute = rt.editorGameMute || (anySolo && !rt.editorGameSolo);
+    mix.micMute = rt.editorMicMute || (anySolo && !rt.editorMicSolo);
+    mix.preserveStems = rt.preserveStemsOnMix;
+
+    const float px = popRc.left + 14.0f;
+    const float pr = popRc.right - 14.0f;
+    float y = popRc.top + 12.0f;
+
+    gfx_.drawText(trimmed ? L"Save cut clip to Clips?" : L"Save clip to Clips?",
+                  {px, y, pr, y + 18.0f}, 2, pal.textPrimary);
+    y += 20.0f;
+
+    wchar_t subBuf[64]{};
+    if (trimmed) {
+        std::swprintf(subBuf, 64, L"%s – %s  ·  %.1fs",
+                      theme::fmtDurationTenth(inS).c_str(),
+                      theme::fmtDurationTenth(outS).c_str(), spanS);
+    } else {
+        std::swprintf(subBuf, 64, L"Full clip  ·  %.1fs", dur);
+    }
+    gfx_.drawText(subBuf, {px, y, pr, y + 16.0f}, 5, pal.textSecondary);
+    y += 26.0f;
+
+    const bool busy = exporter.isBusy();
+    if (widgets_.button(930, {px, y, pr, y + 32.0f}, L"Add to Clips", BtnStyle::WhiteCta, !busy, L"", IconKind::Export)) {
+        if (exporter.startMixedExport(rec->fullPath, inS, outS, mix, 0.0)) {
+            rt.savePopoverOpen = false;
+            rt.toast = {L"Saving to Clips...", 2.0f, 2.0f};
+            rt.motion.toast.show(2.0f, rt.motion.enabled());
+        }
+    }
+    y += 38.0f;
+
+    if (widgets_.button(931, {px, y, pr, y + 30.0f}, L"Save 10 MB (Discord)", BtnStyle::Secondary, !busy)) {
+        if (exporter.startMixedExport(rec->fullPath, inS, outS, mix, 9.2)) {
+            rt.savePopoverOpen = false;
+            rt.toast = {L"Compressing 10 MB clip...", 2.0f, 2.0f};
+            rt.motion.toast.show(2.0f, rt.motion.enabled());
+        }
+    }
+    if (showStems) {
+        y += 36.0f;
+        if (widgets_.button(932, {px, y, pr, y + 26.0f}, L"Export WAV stems", BtnStyle::Ghost, !busy)) {
+            if (exporter.startStems(rec->fullPath, inS, trimmed ? outS : -1.0)) {
+                rt.savePopoverOpen = false;
+                rt.toast = {L"Exporting WAV stems...", 2.0f, 2.0f};
+                rt.motion.toast.show(2.0f, rt.motion.enabled());
+            }
+        }
+    }
+}
+
 FrameResult UiController::render(SceneBg& bg, AppSettings& cfg, AppRuntime& rt, UiInput& inp,
                                  bool dblClick, ClipEngine& engine, ClipLibrary& lib, ClipPlayer& player,
                                  trim::ClipExporter& exporter) {
@@ -477,6 +551,23 @@ FrameResult UiController::render(SceneBg& bg, AppSettings& cfg, AppRuntime& rt, 
     inp.winW = w;
     inp.winH = h;
     const theme::Palette pal = theme::buildPalette(cfg.style);
+
+    // Poll background clip exporter globally so saves always finish & refresh Library on any tab
+    rt.exportingShare = exporter.isBusy();
+    {
+        std::wstring expMsg, savedPath;
+        bool expRefresh = false;
+        if (exporter.consumeResult(expMsg, expRefresh, &savedPath)) {
+            rt.exportingShare = false;
+            rt.toast = {expMsg, 2.6f, 2.6f};
+            rt.motion.toast.show(2.6f, rt.motion.enabled());
+            if (expRefresh) {
+                rt.savedToastTimer = 2.4f;
+                res.refreshClipsClicked = true;
+                if (!savedPath.empty()) rt.pendingSelectSavedClip = savedPath;
+            }
+        }
+    }
 
     // Tick spring & bezier motion, meters, peak holds, and saved CTA toast timer
     rt.motion.beginFrame(inp.dt, cfg.style.smoothAnims, anim::osAllowsAnimations());
@@ -519,10 +610,10 @@ FrameResult UiController::render(SceneBg& bg, AppSettings& cfg, AppRuntime& rt, 
         const float fadeDy = (1.0f - rt.motion.tabPane.value) * 6.0f;
         const D2D1_RECT_F pane{padX, topH + fadeDy, w - padX, h - padB + fadeDy};
 
-        // Block click-through into pane while the quick-target popover is open
+        // Block click-through into pane while either top-bar popover is open
         const bool savedPressed = inp.pressed;
         const bool savedReleased = inp.released;
-        const bool blockPaneClick = rt.targetPopoverOpen;
+        const bool blockPaneClick = rt.targetPopoverOpen || rt.savePopoverOpen;
         const bool paneDbl = blockPaneClick ? false : dblClick;
         if (blockPaneClick) {
             inp.pressed = false;
@@ -552,6 +643,7 @@ FrameResult UiController::render(SceneBg& bg, AppSettings& cfg, AppRuntime& rt, 
         const AppTab tabBeforePop = rt.activeTab;
         drawTopBar(barRc, cfg, rt, engine, lib, player, exporter, pal, res);
         drawQuickTargetPopover(centerTitleRect(barRc), cfg, rt, engine, pal, res);
+        drawSaveClipPopover({w - 234.0f, 8.0f, w - 126.0f, 40.0f}, rt, lib, player, exporter, pal);
         if (tabBeforePop != AppTab::Settings && rt.activeTab == AppTab::Settings && player.isOpen()) {
             player.setPlaying(false);
         }

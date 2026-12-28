@@ -43,7 +43,7 @@ public:
     bool isBusy() const { return busy_.load(std::memory_order_relaxed); }
     ExportKind activeKind() const { return kind_.load(std::memory_order_relaxed); }
     float progress() const { return progress_.load(std::memory_order_relaxed); }
-    bool consumeResult(std::wstring& outMessage, bool& outRefreshClips);
+    bool consumeResult(std::wstring& outMessage, bool& outRefreshClips, std::wstring* outSavedPath = nullptr);
     void shutdown();
 
 private:
@@ -54,7 +54,7 @@ private:
     std::atomic<float> progress_{0.0f};
     std::mutex mtx_;
     bool hasResult_ = false, refreshClips_ = false;
-    std::wstring resultMsg_;
+    std::wstring resultMsg_, resultPath_;
     std::thread worker_;
 };
 

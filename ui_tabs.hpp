@@ -72,6 +72,8 @@ private:
                     const theme::Palette& pal, FrameResult& res);
     void drawQuickTargetPopover(D2D1_RECT_F anchorRc, AppSettings& cfg, AppRuntime& rt,
                                 ClipEngine& engine, const theme::Palette& pal, FrameResult& res);
+    void drawSaveClipPopover(D2D1_RECT_F anchorRc, AppRuntime& rt, ClipLibrary& lib,
+                             ClipPlayer& player, trim::ClipExporter& exporter, const theme::Palette& pal);
 
     GfxD2D gfx_{};
     UiWidgets widgets_{};

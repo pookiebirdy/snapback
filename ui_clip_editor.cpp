@@ -19,18 +19,6 @@ const ClipRecord* findRec(const ClipLibrary& lib, const std::wstring& path) {
     return nullptr;
 }
 
-void pollExporter(trim::ClipExporter& exporter, AppRuntime& rt, FrameResult& res) {
-    rt.exportingShare = exporter.isBusy();
-    std::wstring msg;
-    bool refresh = false;
-    if (exporter.consumeResult(msg, refresh)) {
-        rt.exportingShare = false;
-        rt.toast = {msg, 2.5f, 2.5f};
-        rt.motion.toast.show(2.5f, rt.motion.enabled());
-        if (refresh) res.refreshClipsClicked = true;
-    }
-}
-
 void drawScrubPreview(GfxD2D& gfx, const theme::Palette& pal, ClipThumbStrip& thumbStrip,
                       float hoverX, float anchorTopY, float clampLeft, float clampRight,
                       float hoverNorm, double seekSec) {
@@ -61,7 +49,7 @@ std::wstring formatExportProgress(const trim::ClipExporter& exporter) {
     const int pct = std::clamp(static_cast<int>(std::round(exporter.progress() * 100.f)), 0, 100);
     wchar_t buf[48]{};
     switch (exporter.activeKind()) {
-        case trim::ExportKind::MixedExport: std::swprintf(buf, 48, L"Exporting %d%%...", pct); break;
+        case trim::ExportKind::MixedExport: std::swprintf(buf, 48, L"Saving %d%%...", pct); break;
         case trim::ExportKind::Share10Mb:   std::swprintf(buf, 48, L"10 MB %d%%...", pct); break;
         case trim::ExportKind::Trim:        std::swprintf(buf, 48, L"Trimming..."); break;
         case trim::ExportKind::Stems:       std::swprintf(buf, 48, L"Stems..."); break;
@@ -70,24 +58,13 @@ std::wstring formatExportProgress(const trim::ClipExporter& exporter) {
     return buf;
 }
 
-trim::MixSettings buildMixSettings(const AppRuntime& rt) {
-    const bool effGameMute = rt.editorGameMute || (rt.editorMicSolo && !rt.editorGameSolo);
-    const bool effMicMute  = rt.editorMicMute  || (rt.editorGameSolo && !rt.editorMicSolo);
-    trim::MixSettings mix{};
-    mix.gameVol = rt.editorGameGain;
-    mix.micVol = rt.editorMicGain;
-    mix.gameMute = effGameMute;
-    mix.micMute = effMicMute;
-    mix.preserveStems = rt.preserveStemsOnMix;
-    return mix;
-}
-
 } // namespace
 
 void renderClipFullscreen(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_RECT_F pane,
                           AppRuntime& rt, bool dblClick, ClipLibrary& lib, ClipPlayer& player,
                           ClipThumbStrip& thumbStrip, trim::ClipExporter& exporter, FrameResult& res) {
-    pollExporter(exporter, rt, res);
+    (void)exporter;
+    (void)res;
 
     gfx.dc()->Clear(D2D1::ColorF(pal.bgFullscreen.r, pal.bgFullscreen.g, pal.bgFullscreen.b, 1.0f));
     const D2D1_RECT_F vidRc{pane.left, pane.top, pane.right, pane.bottom};
@@ -237,7 +214,7 @@ void renderClipEditorView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
                           ClipPlayer& player, AudioWaveformCache& waveforms, ClipThumbStrip& thumbStrip,
                           trim::ClipExporter& exporter, FrameResult& res) {
     (void)cfg;
-    pollExporter(exporter, rt, res);
+    (void)res;
 
     // Auto-select newest clip if none selected yet
     const ClipRecord* rec = rt.selectedClipPath.empty() ? nullptr : findRec(lib, rt.selectedClipPath);
@@ -455,40 +432,19 @@ void renderClipEditorView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
         lx += 88.f;
     }
 
-    // Right actions: [Status Badge] [Reset] [Quick Trim] [Stems] [10 MB]
-    // Top-right primary white CTA ("Save edit" in ui.cpp) saves the edited clip.
+    // Right actions kept dead simple: only Reset cut (when trimmed) + live save progress pill.
+    // Saving lives in one place: top-right "Save clip" button.
     const bool busy = exporter.isBusy();
-    const trim::MixSettings mixSettings = buildMixSettings(rt);
     const std::wstring progText = busy ? formatExportProgress(exporter) : L"";
-    const double expOutS = trimmed ? outS : -1.0;
-
     float rx = toolRc.right - 6.f;
-    constexpr float kShareW = 64.f;
-    if (w.button(364, {rx - kShareW, by, rx, by + bh}, L"10 MB", BtnStyle::Secondary, player.isOpen() && !busy)) {
-        exporter.startShare10Mb(rec->fullPath, 9.2, inS, expOutS, mixSettings);
-    }
-    rx -= kShareW + 6.f;
 
-    constexpr float kStemsW = 58.f;
-    if (w.button(363, {rx - kStemsW, by, rx, by + bh}, L"Stems", BtnStyle::Secondary, player.isOpen() && !busy)) {
-        exporter.startStems(rec->fullPath, inS, expOutS);
-    }
-    rx -= kStemsW + 6.f;
-
-    const float trimW = compactTool ? 76.f : 86.f;
-    if (w.button(362, {rx - trimW, by, rx, by + bh}, compactTool ? L"Trim" : L"Quick Trim",
-                 BtnStyle::Secondary, player.isOpen() && dur > 0.5 && trimmed && !busy)) {
-        exporter.startTrim(rec->fullPath, inS, outS);
-    }
-    rx -= trimW + 6.f;
-
-    if (trimmed && rx - lx > 60.f) {
-        if (w.button(361, {rx - 52.f, by, rx, by + bh}, L"Reset", BtnStyle::Ghost, true)) {
+    if (trimmed && rx - lx > 80.f) {
+        if (w.button(361, {rx - 76.f, by, rx, by + bh}, L"Reset cut", BtnStyle::Ghost, true)) {
             rt.trimInNorm = 0.0f;
             rt.trimOutNorm = 1.0f;
             player.setPreviewRange(0.0, 0.0);
         }
-        rx -= 58.f;
+        rx -= 82.f;
     }
 
     if (busy && !progText.empty()) {

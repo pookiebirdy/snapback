@@ -152,6 +152,8 @@ struct AppRuntime {
     float fsIdleSec = 0.0f, lastMouseX = -1.0f, lastMouseY = -1.0f, savedVolume = 0.85f;
     bool clipEditorOpen = false, playerFullscreen = false, playerMuted = false, windowMaximized = false;
     bool isWin11 = false, wasPlayingBeforeScrub = false, capturingHotkey = false, exportingShare = false;
+    bool savePopoverOpen = false;
+    std::wstring pendingSelectSavedClip;
 };
 
 } // namespace snapback

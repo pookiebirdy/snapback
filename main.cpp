@@ -698,6 +698,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
 
         if (wc.keyEsc) {
             if (wc.inp.openDropdownId != 0) wc.inp.openDropdownId = 0;
+            else if (rt.savePopoverOpen) rt.savePopoverOpen = false;
             else if (rt.targetPopoverOpen) rt.targetPopoverOpen = false;
             else if (rt.searchFocused) { rt.searchFocused = false; wc.searchFocused = false; }
             else if (rt.playerFullscreen) rt.playerFullscreen = false;
@@ -804,6 +805,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
         }
 
         if (lib.pollUpdates()) {
+            if (!rt.pendingSelectSavedClip.empty()) {
+                for (const auto& item : lib.items()) {
+                    if (item.fullPath == rt.pendingSelectSavedClip) {
+                        rt.selectedClipPath = item.fullPath;
+                        rt.pendingSelectSavedClip.clear();
+                        break;
+                    }
+                }
+            }
             if (!autoSelectedLatest && rt.selectedClipPath.empty() && !lib.items().empty()) {
                 autoSelectedLatest = true;
                 if (rt.libraryGridMode) {
