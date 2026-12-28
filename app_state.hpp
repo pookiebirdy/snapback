@@ -128,7 +128,7 @@ struct AppRuntime {
 
     // Library / Theater / Grid / Drawer state
     std::wstring selectedClipPath, activeGameFilter = L"All", confirmDeletePath, librarySearch;
-    bool libraryGridMode = false, libraryDrawerOpen = false, libraryFavFilter = false, searchFocused = false;
+    bool libraryGridMode = true, libraryDrawerOpen = false, libraryFavFilter = false, searchFocused = false;
     float clipsScroll = 0.0f, drawerScroll = 0.0f, settingsScroll = 0.0f;
     int clipsSortMode = 0;
 

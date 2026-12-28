@@ -68,7 +68,8 @@ public:
 private:
     void scanMicsAsync();
     void drawTopBar(D2D1_RECT_F barRc, AppSettings& cfg, AppRuntime& rt, ClipEngine& engine,
-                    ClipLibrary& lib, ClipPlayer& player, const theme::Palette& pal, FrameResult& res);
+                    ClipLibrary& lib, ClipPlayer& player, trim::ClipExporter& exporter,
+                    const theme::Palette& pal, FrameResult& res);
     void drawQuickTargetPopover(D2D1_RECT_F anchorRc, AppSettings& cfg, AppRuntime& rt,
                                 ClipEngine& engine, const theme::Palette& pal, FrameResult& res);
 

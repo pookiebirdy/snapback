@@ -62,7 +62,7 @@ struct Palette {
     Rgba scrubTrack, scrubHover, scrubFill, scrubKnob, trimCurtain;
 
     // Semantic Status & Audio Waveforms (Game vs Mic)
-    Rgba accent, statusOk, statusWarn, statusDanger, dangerHoverBg, peakAmber;
+    Rgba accent, brandAccent, statusOk, statusWarn, statusDanger, dangerHoverBg, peakAmber;
     Rgba waveGame, waveGameFill, waveGameBorder;
     Rgba waveMic, waveMicFill, waveMicBorder;
     Rgba waveMuted;
@@ -87,6 +87,7 @@ inline Rgba resolveAccent(const StyleConfig& s) {
 inline Palette buildPalette(const StyleConfig& s) {
     Palette p{};
     p.accent = resolveAccent(s);
+    p.brandAccent = {0.310f, 0.561f, 0.969f, 1.0f}; // #4F8FF7 Snapback signature steel-blue
     const float luma = 0.2126f * p.accent.r + 0.7152f * p.accent.g + 0.0722f * p.accent.b;
     p.onAccent = (luma > 0.58f) ? Rgba{0.039f, 0.039f, 0.047f, 1.0f} : Rgba{0.985f, 0.990f, 1.000f, 1.0f};
 

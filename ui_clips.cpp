@@ -17,6 +17,7 @@ namespace {
 constexpr int kIdDrawerToggle = 410;
 constexpr int kIdGridToggle   = 411;
 constexpr int kIdQuickEdit    = 412;
+constexpr int kIdAudioMode    = 415;
 constexpr int kIdPrevClip     = 420;
 constexpr int kIdPlayPause    = 421;
 constexpr int kIdNextClip     = 422;
@@ -30,7 +31,7 @@ constexpr int kIdGridRefresh  = 302;
 constexpr int kIdGridSort     = 303;
 constexpr int kIdGridMore     = 329;
 constexpr int kIdGridFav      = 340;
-constexpr int kIdGridTheater  = 342;
+constexpr int kIdGridResume   = 342;
 constexpr int kIdGridClearX   = 343;
 constexpr int kIdGridReset    = 344;
 constexpr int kIdGridScroll   = 390;
@@ -113,15 +114,15 @@ bool drawFrostedStagePill(GfxD2D& gfx, const theme::Palette& pal, UiWidgets& w, 
 
     anim::ScopedTransform xform(gfx.dc(), anim::pressScaleMatrix(rc, p, 0.96f), p > 0.005f);
     gfx.drawRoundedRect(rc, 9.f,
-                        theme::withAlpha(pal.bgMediaBar, (0.62f + 0.14f * h) * alpha),
+                        theme::withAlpha(pal.bgMediaBar, (0.64f + 0.14f * h) * alpha),
                         theme::withAlpha(pal.borderMediaBar, (0.14f + 0.10f * h) * alpha), 1.0f);
     if (active || h > 0.02f) {
-        const Rgba tint = active ? Rgba{1.f, 1.f, 1.f, 0.11f * alpha} : Rgba{1.f, 1.f, 1.f, 0.06f * h * alpha};
-        const Rgba brd = active ? Rgba{1.f, 1.f, 1.f, 0.22f * alpha} : Rgba{0.f, 0.f, 0.f, 0.f};
+        const Rgba tint = active ? theme::withAlpha(pal.brandAccent, 0.16f * alpha) : Rgba{1.f, 1.f, 1.f, 0.06f * h * alpha};
+        const Rgba brd = active ? theme::withAlpha(pal.brandAccent, 0.42f * alpha) : Rgba{0.f, 0.f, 0.f, 0.f};
         gfx.drawRoundedRect(rc, 9.f, tint, brd, active ? 1.0f : 0.f);
     }
 
-    const Rgba fg = theme::withAlpha(theme::lerpColor(pal.textSecondary, pal.textPrimary, std::max(active ? 1.f : 0.65f, h)), alpha);
+    const Rgba fg = theme::withAlpha(theme::lerpColor(pal.textSecondary, pal.textPrimary, std::max(active ? 1.f : 0.72f, h)), alpha);
     const float cy = (rc.top + rc.bottom) * 0.5f;
     if (label.empty()) {
         const float cx = (rc.left + rc.right) * 0.5f;
@@ -157,6 +158,58 @@ bool drawTransportIcon(GfxD2D& gfx, UiWidgets& w, AppRuntime& rt,
     const float hs = iconSz * 0.5f;
     const float dim = enabled ? (0.86f + 0.14f * h) : 0.34f;
     gfx.drawIcon(icon, {cx - hs, cy - hs, cx + hs, cy + hs}, theme::withAlpha(iconCol, alpha * dim), iconSz);
+    return fire;
+}
+
+bool drawAudioModePill(GfxD2D& gfx, const theme::Palette& pal, UiWidgets& w, AppRuntime& rt,
+                       int id, D2D1_RECT_F rc, int mode, float alpha) {
+    if (alpha <= 0.04f) return false;
+    UiInput* inp = w.input();
+    const bool hov = w.noModal() && w.hit(rc);
+    if (hov) w.setCursor(CursorKind::Hand);
+    if (hov && inp->pressed) inp->activeId = id;
+    const bool pressedNow = (inp->activeId == id && inp->down && hov);
+    const bool fire = (inp->activeId == id && inp->released && hov);
+
+    auto& wm = rt.motion.widget(id);
+    const float h = rt.motion.stepSpring(wm.hover, hov ? 1.f : 0.f, anim::presets::kHover);
+    const float p = rt.motion.stepSpring(wm.press, pressedNow ? 1.f : 0.f, anim::presets::kPress);
+
+    const int clampedMode = std::clamp(mode, 0, 2);
+    const wchar_t* label = (clampedMode == 1) ? L"Game" : (clampedMode == 2 ? L"Mic" : L"Mix");
+    const Rgba tintCol = (clampedMode == 1) ? pal.waveGame : (clampedMode == 2 ? pal.waveMic : pal.brandAccent);
+
+    anim::ScopedTransform xform(gfx.dc(), anim::pressScaleMatrix(rc, p, 0.94f), p > 0.005f);
+    gfx.drawRoundedRect(rc, 6.f,
+                        theme::withAlpha(tintCol, (0.14f + 0.08f * h) * alpha),
+                        theme::withAlpha(tintCol, (0.36f + 0.16f * h) * alpha), 1.0f);
+    const Rgba txtCol = theme::withAlpha(theme::lerpColor(tintCol, pal.textPrimary, 0.36f + 0.24f * h), alpha);
+    gfx.drawText(label, rc, 6, txtCol, DWRITE_TEXT_ALIGNMENT_CENTER);
+    return fire;
+}
+
+bool drawCardOverlayIconBtn(GfxD2D& gfx, UiWidgets& w, AppRuntime& rt,
+                            int id, D2D1_RECT_F rc, IconKind icon, Rgba iconCol,
+                            bool inView, float iconSz = 13.f) {
+    UiInput* inp = w.input();
+    const bool hov = inView && w.hit(rc);
+    if (hov) w.setCursor(CursorKind::Hand);
+    if (hov && inp->pressed) inp->activeId = id;
+    const bool pressedNow = (inp->activeId == id && inp->down && hov);
+    const bool fire = (inp->activeId == id && inp->released && hov);
+
+    auto& wm = rt.motion.widget(id);
+    const float sh = rt.motion.stepSpring(wm.hover, hov ? 1.f : 0.f, anim::presets::kHover);
+    const float sp = rt.motion.stepSpring(wm.press, pressedNow ? 1.f : 0.f, anim::presets::kPress);
+
+    anim::ScopedTransform xf(gfx.dc(), anim::pressScaleMatrix(rc, sp, 0.92f), sp > 0.005f);
+    gfx.drawRoundedRect(rc, 6.f,
+                        {0.035f, 0.035f, 0.045f, 0.76f + 0.14f * sh},
+                        {1.f, 1.f, 1.f, 0.14f + 0.14f * sh}, 0.8f);
+    const float cx = (rc.left + rc.right) * 0.5f;
+    const float cy = (rc.top + rc.bottom) * 0.5f;
+    const float hs = iconSz * 0.5f;
+    gfx.drawIcon(icon, {cx - hs, cy - hs, cx + hs, cy + hs}, iconCol, iconSz);
     return fire;
 }
 
@@ -299,8 +352,8 @@ void drawFilmstripDrawer(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal,
         gfx.drawRoundedRect(dPill, 4.5f, {0.035f, 0.035f, 0.045f, 0.84f}, {1.f, 1.f, 1.f, 0.12f}, 0.8f);
         gfx.drawText(theme::fmtDuration(c->durationSec), dPill, 6, pal.textPrimary, DWRITE_TEXT_ALIGNMENT_CENTER);
 
-        const Rgba ring = isActive ? pal.textPrimary : (hov ? pal.borderStrong : pal.borderSubtle);
-        gfx.drawRoundedRect(cRc, 8.f, {0.f, 0.f, 0.f, 0.f}, ring, isActive ? 1.6f : 1.0f);
+        const Rgba ring = isActive ? pal.brandAccent : (hov ? pal.borderStrong : pal.borderSubtle);
+        gfx.drawRoundedRect(cRc, 8.f, {0.f, 0.f, 0.f, 0.f}, ring, isActive ? 1.5f : 1.0f);
 
         if (hov) {
             if (dblClick) {
@@ -395,21 +448,21 @@ void renderTheaterStage(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2
     }
     gfx.drawRoundedRect(stageRc, 14.f, {0.f, 0.f, 0.f, 0.f}, pal.borderSubtle, 1.0f);
 
-    // Compute transport pill & top-left pills base geometry for hover detection
+    // Compute transport pill & always-visible top-left stage pills geometry
     const float pillW = std::min(stageW - 24.f, std::clamp(stageW - 48.f, 540.f, 920.f));
-    constexpr float kPillH = 48.f;
+    constexpr float kPillH = 46.f;
     const float pillX = std::floor((stageRc.left + stageRc.right - pillW) * 0.5f);
     const float basePillY = std::floor(stageRc.bottom - 18.f - kPillH);
     const D2D1_RECT_F basePillRc{pillX, basePillY, pillX + pillW, basePillY + kPillH};
 
     wchar_t clipsLbl[40]{};
     std::swprintf(clipsLbl, 40, L"Clips (%zu)", allItems.size());
-    const float clipsPillW = std::clamp(static_cast<float>(std::wcslen(clipsLbl)) * 7.0f + 40.f, 88.f, 134.f);
+    const float clipsPillW = std::clamp(static_cast<float>(std::wcslen(clipsLbl)) * 6.8f + 42.f, 88.f, 134.f);
     const float topY = stageRc.top + 12.f;
-    const D2D1_RECT_F rClipsPill{stageRc.left + 12.f, topY, stageRc.left + 12.f + clipsPillW, topY + 30.f};
-    const D2D1_RECT_F rGridPill{rClipsPill.right + 6.f, topY, rClipsPill.right + 38.f, topY + 30.f};
-    const D2D1_RECT_F rEditPill{rGridPill.right + 6.f, topY, rGridPill.right + 72.f, topY + 30.f};
-    const D2D1_RECT_F topStripBounds{rClipsPill.left - 6.f, rClipsPill.top - 6.f, rEditPill.right + 6.f, rEditPill.bottom + 6.f};
+    const D2D1_RECT_F rLibPill{stageRc.left + 12.f, topY, stageRc.left + 12.f + 88.f, topY + 30.f};
+    const D2D1_RECT_F rClipsPill{rLibPill.right + 6.f, topY, rLibPill.right + 6.f + clipsPillW, topY + 30.f};
+    const D2D1_RECT_F rEditPill{rClipsPill.right + 6.f, topY, rClipsPill.right + 74.f, topY + 30.f};
+    const D2D1_RECT_F topStripBounds{rLibPill.left - 6.f, rLibPill.top - 6.f, rEditPill.right + 6.f, rEditPill.bottom + 6.f};
 
     const bool scrubbingNow = player.isScrubbing() ||
                               ((inp->activeId == kIdScrubber || inp->activeId == kIdVolumeSlider) && inp->down);
@@ -422,23 +475,22 @@ void renderTheaterStage(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2
 
     const D2D1_RECT_F pillRc{pillX, std::floor(basePillY + dockOffsetY), pillX + pillW, std::floor(basePillY + dockOffsetY + kPillH)};
 
-    // Top-left subtle frosted stage pills (reveal cleanly on hover near top-left or when drawer is open so hero frame stays unobstructed!)
-    const D2D1_RECT_F topRevealZone{stageRc.left, stageRc.top, stageRc.left + 320.f, stageRc.top + 96.f};
-    const bool showTopPills = rt.libraryDrawerOpen || w.hit(topRevealZone);
-    auto& topWm = rt.motion.widget(419, 0.f);
-    const float topPillAlpha = std::clamp(rt.motion.stepSpring(topWm.hover, showTopPills ? 1.f : 0.f, anim::presets::kDockFade), 0.f, 1.f) * alpha;
+    // Always-visible top-left translucent navigation pills (fade smoothly with transport alpha)
     bool overlayAction = false;
-    if (drawFrostedStagePill(gfx, pal, w, rt, kIdDrawerToggle, rClipsPill, IconKind::ViewShelf, clipsLbl, rt.libraryDrawerOpen, topPillAlpha)) {
+    if (drawFrostedStagePill(gfx, pal, w, rt, kIdGridToggle, rLibPill, IconKind::Back, L"Library", false, alpha)) {
+        player.setPlaying(false);
+        rt.libraryGridMode = true;
+        rt.libraryDrawerOpen = false;
+        rt.clipsScroll = 0.f;
+        rt.fsIdleSec = 0.f;
+        overlayAction = true;
+    }
+    if (drawFrostedStagePill(gfx, pal, w, rt, kIdDrawerToggle, rClipsPill, IconKind::ViewShelf, clipsLbl, rt.libraryDrawerOpen, alpha)) {
         rt.libraryDrawerOpen = !rt.libraryDrawerOpen;
         rt.fsIdleSec = 0.f;
         overlayAction = true;
     }
-    if (drawFrostedStagePill(gfx, pal, w, rt, kIdGridToggle, rGridPill, IconKind::ViewGrid, L"", false, topPillAlpha)) {
-        rt.libraryGridMode = true;
-        rt.clipsScroll = 0.f;
-        overlayAction = true;
-    }
-    if (drawFrostedStagePill(gfx, pal, w, rt, kIdQuickEdit, rEditPill, IconKind::Editor, L"Edit", false, topPillAlpha)) {
+    if (drawFrostedStagePill(gfx, pal, w, rt, kIdQuickEdit, rEditPill, IconKind::Editor, L"Edit", false, alpha)) {
         rt.lastPlaybackPosSec = player.positionSec();
         rt.activeTab = AppTab::Editor;
         rt.clipEditorOpen = true;
@@ -449,14 +501,15 @@ void renderTheaterStage(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2
     ScrubResult scrub{};
     const double dur = (player.durationSec() > 0.01) ? player.durationSec() : rec->durationSec;
     const double curPos = player.positionSec();
+    const int audioTracks = std::max(rec->audioTracks, player.audioStreamCount());
 
     if (alpha > 0.03f) {
-        gfx.drawDropShadow(pillRc, 13.f, 0.72f * alpha);
-        gfx.drawFrostedBar(pillRc, 13.f, pal, alpha);
+        gfx.drawDropShadow(pillRc, 11.f, 0.72f * alpha);
+        gfx.drawFrostedBar(pillRc, 11.f, pal, alpha);
 
         const float cy = (pillRc.top + pillRc.bottom) * 0.5f;
-        const float bTop = cy - 15.f;
-        const float bBot = cy + 15.f;
+        const float bTop = cy - 14.f;
+        const float bBot = cy + 14.f;
 
         // Build prev/next navigation sequence
         std::vector<const ClipRecord*> navList;
@@ -476,21 +529,31 @@ void renderTheaterStage(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2
         const D2D1_RECT_F rPlay{lx, bTop, lx + 30.f, bBot};
         lx += 32.f;
         const D2D1_RECT_F rNext{lx, bTop, lx + 28.f, bBot};
-        lx += 38.f;
-        const D2D1_RECT_F rCurTime{lx, bTop, lx + 42.f, bBot};
-        lx += 50.f;
+        lx += 36.f;
+        const D2D1_RECT_F rCurTime{lx, bTop, lx + 40.f, bBot};
+        lx += 48.f;
 
         float rx = pillRc.right - 10.f;
         const D2D1_RECT_F rFs{rx - 28.f, bTop, rx, bBot};
         rx -= 30.f;
         const D2D1_RECT_F rFav{rx - 28.f, bTop, rx, bBot};
-        rx -= 40.f;
-        const D2D1_RECT_F rVolSlider{rx - 72.f, cy - 12.f, rx, cy + 12.f};
-        rx -= 76.f;
+        rx -= 36.f;
+        const D2D1_RECT_F rVolSlider{rx - 70.f, cy - 12.f, rx, cy + 12.f};
+        rx -= 74.f;
         const D2D1_RECT_F rMute{rx - 28.f, bTop, rx, bBot};
-        rx -= 38.f;
-        const D2D1_RECT_F rTotTime{rx - 42.f, bTop, rx, bBot};
-        rx -= 50.f;
+        rx -= 34.f;
+
+        D2D1_RECT_F rAudioMode{};
+        const bool showAudioMixPill = (audioTracks >= 2);
+        if (showAudioMixPill) {
+            rAudioMode = {rx - 50.f, cy - 12.f, rx, cy + 12.f};
+            rx -= 58.f;
+        } else {
+            rx -= 2.f;
+        }
+
+        const D2D1_RECT_F rTotTime{rx - 40.f, bTop, rx, bBot};
+        rx -= 48.f;
 
         const D2D1_RECT_F rScrub{lx, cy - 13.f, std::max(lx + 40.f, rx), cy + 13.f};
 
@@ -543,6 +606,20 @@ void renderTheaterStage(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2
         }
 
         gfx.drawText(theme::fmtDuration(dur), rTotTime, 5, theme::withAlpha(pal.textSecondary, alpha), DWRITE_TEXT_ALIGNMENT_CENTER);
+
+        if (showAudioMixPill) {
+            if (drawAudioModePill(gfx, pal, w, rt, kIdAudioMode, rAudioMode, rt.playerAudioMode, alpha)) {
+                const int nextMode = (std::clamp(rt.playerAudioMode, 0, 2) + 1) % 3;
+                rt.playerAudioMode = nextMode;
+                player.setAudioMode(nextMode);
+                rt.editorGameSolo = false;
+                rt.editorMicSolo = false;
+                rt.editorGameMute = (nextMode == 2);
+                rt.editorMicMute = (nextMode == 1);
+                rt.fsIdleSec = 0.f;
+                overlayAction = true;
+            }
+        }
 
         float vol = rt.playerMuted ? 0.f : rt.savedVolume;
         const IconKind volIcon = (rt.playerMuted || vol <= 0.01f) ? IconKind::VolumeMute
@@ -606,17 +683,17 @@ void renderGridView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_R
     const float r = pane.right - 10.f;
     const float gy = pane.top + 6.f;
     const bool hasAnyClips = !lib.items().empty();
+    const bool hasLoadedClip = !rt.selectedClipPath.empty() && findClipByPath(lib.items(), rt.selectedClipPath) != nullptr;
 
     // Clean right-aligned toolbar geometry
     float rx = r;
-    D2D1_RECT_F rTheaterBtn{};
-    if (hasAnyClips) {
-        rTheaterBtn = {rx - 84.f, gy, rx, gy + 30.f};
-        if (w.button(kIdGridTheater, rTheaterBtn, L"Theater", BtnStyle::Secondary, true, L"", IconKind::ViewShelf)) {
+    if (hasLoadedClip) {
+        const D2D1_RECT_F rResumeBtn{rx - 102.f, gy, rx, gy + 30.f};
+        if (w.button(kIdGridResume, rResumeBtn, L"Resume", BtnStyle::Secondary, true, L"", IconKind::Play)) {
             rt.libraryGridMode = false;
             rt.fsIdleSec = 0.f;
         }
-        rx -= 90.f;
+        rx -= 108.f;
     }
     if (w.iconButton(kIdGridRefresh, {rx - 30.f, gy, rx, gy + 30.f}, IconKind::Refresh, false, BtnStyle::Secondary)) {
         res.refreshClipsClicked = true;
@@ -781,7 +858,7 @@ void renderGridView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_R
         }
 
         const Rgba thBorder = armedDel ? pal.statusDanger
-                            : (isSelected ? pal.textPrimary : (hov ? pal.borderStrong : pal.borderSubtle));
+                            : (isSelected ? pal.brandAccent : (hov ? pal.borderStrong : pal.borderSubtle));
         gfx.drawRoundedRect(thRc, 10.f, {0.f, 0.f, 0.f, 0.f}, thBorder, (armedDel || isSelected) ? 1.5f : 1.0f);
 
         // Minimal duration badge & optional multi-track badge
@@ -796,10 +873,12 @@ void renderGridView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_R
         }
 
         const D2D1_RECT_F starBtn{thRc.left + 6.f, thRc.top + 6.f, thRc.left + 30.f, thRc.top + 30.f};
+        const D2D1_RECT_F editBtn{thRc.right - 58.f, thRc.top + 6.f, thRc.right - 34.f, thRc.top + 30.f};
         const D2D1_RECT_F delBtn{thRc.right - 30.f, thRc.top + 6.f, thRc.right - 6.f, thRc.top + 30.f};
         const bool showStar = hov || isFav;
+        const bool showEdit = hov;
         const bool showDel = hov || armedDel;
-        const bool overSubBtn = (showStar && w.hit(starBtn)) || (showDel && w.hit(delBtn));
+        const bool overSubBtn = inView && ((showStar && w.hit(starBtn)) || (showEdit && w.hit(editBtn)) || (showDel && w.hit(delBtn)));
 
         bool handledSub = false;
         if (hov) {
@@ -811,32 +890,29 @@ void renderGridView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_R
         }
 
         if (showStar) {
-            const bool stHov = inView && w.hit(starBtn);
-            const int stId = pathWidgetId(rec->fullPath, 3);
-            if (stHov) w.setCursor(CursorKind::Hand);
-            if (stHov && inp->pressed) inp->activeId = stId;
-            const bool stPress = (inp->activeId == stId && inp->down && stHov);
-            const bool stFire = (inp->activeId == stId && inp->released && stHov);
-
-            auto& wm = rt.motion.widget(stId);
-            const float sh = rt.motion.stepSpring(wm.hover, stHov ? 1.f : 0.f, anim::presets::kHover);
-            const float sp = rt.motion.stepSpring(wm.press, stPress ? 1.f : 0.f, anim::presets::kPress);
-            anim::ScopedTransform stXf(gfx.dc(), anim::pressScaleMatrix(starBtn, sp, 0.92f), sp > 0.005f);
-            gfx.drawRoundedRect(starBtn, 6.f,
-                                {0.035f, 0.035f, 0.045f, 0.76f + 0.14f * sh},
-                                {1.f, 1.f, 1.f, 0.14f + 0.14f * sh}, 0.8f);
-            gfx.drawIcon(isFav ? IconKind::StarFilled : IconKind::StarOutline,
-                         {starBtn.left + 5.f, starBtn.top + 5.f, starBtn.right - 5.f, starBtn.bottom - 5.f},
-                         isFav ? pal.peakAmber : pal.textPrimary, 13.f);
-            if (stFire) {
+            if (drawCardOverlayIconBtn(gfx, w, rt, pathWidgetId(rec->fullPath, 3), starBtn,
+                                       isFav ? IconKind::StarFilled : IconKind::StarOutline,
+                                       isFav ? pal.peakAmber : pal.textPrimary, inView, 13.f)) {
                 lib.toggleFavorite(rec->fullPath);
                 handledSub = true;
             }
         }
 
+        if (showEdit) {
+            if (drawCardOverlayIconBtn(gfx, w, rt, pathWidgetId(rec->fullPath, 4), editBtn,
+                                       IconKind::Editor, pal.textPrimary, inView, 12.5f)) {
+                openOrSwitchClip(*rec, rt, player, false, true);
+                rt.lastPlaybackPosSec = player.positionSec();
+                rt.libraryGridMode = false;
+                rt.activeTab = AppTab::Editor;
+                rt.clipEditorOpen = true;
+                handledSub = true;
+            }
+        }
+
         if (showDel) {
-            if (w.iconButton(pathWidgetId(rec->fullPath, 2), delBtn, armedDel ? IconKind::Check : IconKind::Trash,
-                             armedDel, armedDel ? BtnStyle::Danger : BtnStyle::Secondary, true, 13.f)) {
+            if (inView && w.iconButton(pathWidgetId(rec->fullPath, 2), delBtn, armedDel ? IconKind::Check : IconKind::Trash,
+                                       armedDel, armedDel ? BtnStyle::Danger : BtnStyle::Secondary, true, 13.f)) {
                 handledSub = true;
                 if (armedDel) {
                     if (player.currentPath() == rec->fullPath) player.close();
@@ -852,17 +928,21 @@ void renderGridView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_R
                     rt.toast = {L"Click check again to delete", 2.0f, 2.0f};
                     rt.motion.toast.show(2.0f, rt.motion.enabled());
                 }
+            } else if (!inView) {
+                w.iconButton(pathWidgetId(rec->fullPath, 2), delBtn, armedDel ? IconKind::Check : IconKind::Trash,
+                             armedDel, armedDel ? BtnStyle::Danger : BtnStyle::Secondary, false, 13.f);
             }
         }
 
         if (!handledSub && !overSubBtn && hov && inp->activeId == 0) {
             if (dblClick) {
                 openOrSwitchClip(*rec, rt, player, false, true);
+                rt.lastPlaybackPosSec = player.positionSec();
                 rt.libraryGridMode = false;
                 rt.activeTab = AppTab::Editor;
                 rt.clipEditorOpen = true;
             } else if (w.clicked(cRc)) {
-                openOrSwitchClip(*rec, rt, player, cfg.clip.openClipsFullscreen, true);
+                openOrSwitchClip(*rec, rt, player, true, true);
                 rt.libraryGridMode = false;
                 if (cfg.clip.openClipsFullscreen) rt.playerFullscreen = true;
                 rt.fsIdleSec = 0.f;

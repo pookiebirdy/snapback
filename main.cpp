@@ -72,7 +72,7 @@ void applyWindowChrome(HWND hwnd, bool isWin11, bool isFullscreen, bool isMaximi
 
 bool isTopBarHitClient(float lx, float winW) {
     const float cx = winW * 0.5f;
-    if (lx >= 10.0f && lx <= 272.0f) return true;                     // Left nav pills
+    if (lx >= 10.0f && lx <= 316.0f) return true;                     // Brand emblem + left nav pills
     if (lx >= cx - 130.0f && lx <= cx + 130.0f) return true;          // Center title pill
     if (lx >= winW - 234.0f && lx <= winW - 126.0f) return true;      // Right Save clip CTA
     if (lx >= winW - 116.0f && lx <= winW) return true;               // Right caption buttons
@@ -91,6 +91,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* wc = reinterpret_cast<WindowCtx*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (wc && msg == paths::kTrayCallbackMsg) { wc->pendingTray = true; wc->pendingTrayLp = lp; return 0; }
     if (wc && msg == paths::kWakeWindowMsg) { wc->pendingWake = true; return 0; }
+    if (wc && msg == paths::kFrameReadyMsg) { wc->inputDirty = true; return 0; }
     if (wc && wc->wmTaskbar != 0 && msg == wc->wmTaskbar) { wc->pendingTaskbar = true; return 0; }
 
     switch (msg) {
@@ -542,6 +543,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     ClipEngine engine;
     ClipLibrary lib;
     ClipPlayer player;
+    player.setFrameReadyCallback([hwnd]() { PostMessageW(hwnd, paths::kFrameReadyMsg, 0, 0); });
     trim::ClipExporter exporter;
 
     std::unique_ptr<SceneBg> bg;
@@ -804,7 +806,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
         if (lib.pollUpdates()) {
             if (!autoSelectedLatest && rt.selectedClipPath.empty() && !lib.items().empty()) {
                 autoSelectedLatest = true;
-                openOrSwitchClip(lib.items().front(), rt, player, false, true);
+                if (rt.libraryGridMode) {
+                    rt.selectedClipPath = lib.items().front().fullPath;
+                } else {
+                    openOrSwitchClip(lib.items().front(), rt, player, false, true);
+                }
             }
             dirty = true;
         }
@@ -917,6 +923,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (hkOk) UnregisterHotKey(hwnd, paths::kHotkeyClipId);
     settings::save(cfg);
     exporter.shutdown();
+    player.setFrameReadyCallback(nullptr);
     player.close();
     engine.stop();
     tray.shutdown();

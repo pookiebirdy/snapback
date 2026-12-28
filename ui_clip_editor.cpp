@@ -61,7 +61,7 @@ std::wstring formatExportProgress(const trim::ClipExporter& exporter) {
     const int pct = std::clamp(static_cast<int>(std::round(exporter.progress() * 100.f)), 0, 100);
     wchar_t buf[48]{};
     switch (exporter.activeKind()) {
-        case trim::ExportKind::MixedExport: std::swprintf(buf, 48, L"Mixing %d%%...", pct); break;
+        case trim::ExportKind::MixedExport: std::swprintf(buf, 48, L"Exporting %d%%...", pct); break;
         case trim::ExportKind::Share10Mb:   std::swprintf(buf, 48, L"10 MB %d%%...", pct); break;
         case trim::ExportKind::Trim:        std::swprintf(buf, 48, L"Trimming..."); break;
         case trim::ExportKind::Stems:       std::swprintf(buf, 48, L"Stems..."); break;
@@ -111,7 +111,7 @@ void renderClipFullscreen(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
         pane.bottom - theme::kMetrics.barBottomInset
     };
 
-    const UiInput* inp = w.input();
+    UiInput* inp = w.input();
     const bool draggingPill = (inp != nullptr) && (inp->activeId == 380 || inp->activeId == 385);
     const bool overZone = w.hit({barBase.left - 24.f, barBase.top - 48.f, barBase.right + 24.f, pane.bottom});
     const bool wantShow = !player.isPlaying() || rt.fsIdleSec < 2.2f || overZone || draggingPill;
@@ -162,7 +162,7 @@ void renderClipFullscreen(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
     gfx.drawText(theme::fmtDuration(pos), {lx, bTop, lx + 42.f, bBot}, 5, txtCol, DWRITE_TEXT_ALIGNMENT_LEADING);
     lx += 48.f;
 
-    // Right controls: 0:14  🔊  [==o=]  ☆  ⛶
+    // Right controls: 0:14  [Mix|Game|Mic]  🔊  [==o=]  ☆  ⛶
     float rx = barRc.right - 12.f;
     if (w.iconButton(387, {rx - 28.f, bTop, rx, bBot}, IconKind::FullscreenExit, false, BtnStyle::Ghost, true, 15.f)) {
         rt.playerFullscreen = false;
@@ -170,7 +170,7 @@ void renderClipFullscreen(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
     }
     rx -= 32.f;
     const bool isFav = rec ? (rec->favorite || lib.isFavorite(rec->fullPath)) : false;
-    if (w.iconButton(386, {rx - 28.f, bTop, rx, bBot}, isFav ? IconKind::StarFilled : IconKind::StarOutline, isFav, BtnStyle::Ghost, rec != nullptr, 15.f) && rec) {
+    if (w.iconButton(388, {rx - 28.f, bTop, rx, bBot}, isFav ? IconKind::StarFilled : IconKind::StarOutline, isFav, BtnStyle::Ghost, rec != nullptr, 15.f) && rec) {
         lib.toggleFavorite(rec->fullPath);
         res.refreshClipsClicked = true;
     }
@@ -189,6 +189,30 @@ void renderClipFullscreen(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
         player.setVolume(rt.playerMuted ? 0.f : rt.savedVolume);
     }
     rx -= 34.f;
+    const int audioTracks = rec ? std::max(rec->audioTracks, player.audioStreamCount()) : player.audioStreamCount();
+    if (audioTracks >= 2 && (rx - lx) > 170.f) {
+        const int curMode = std::clamp(player.audioMode(), 0, 2);
+        const wchar_t* modeLbl = (curMode == 1) ? L"Game" : ((curMode == 2) ? L"Mic" : L"Mix");
+        const Rgba dotCol = (curMode == 1) ? pal.waveGame : ((curMode == 2) ? pal.waveMic : pal.textPrimary);
+        const D2D1_RECT_F trkRc{rx - 58.f, midY - 12.f, rx, midY + 12.f};
+        const bool hovTrk = w.noModal() && w.hit(trkRc);
+        if (hovTrk) w.setCursor(CursorKind::Hand);
+        if (inp && hovTrk && inp->pressed) inp->activeId = 386;
+        if (inp && inp->activeId == 386 && inp->released && hovTrk) {
+            const int nextMode = (curMode + 1) % 3;
+            rt.playerAudioMode = nextMode;
+            player.setAudioMode(nextMode);
+            rt.fsIdleSec = 0.f;
+        }
+        gfx.drawRoundedRect(trkRc, 6.f,
+                            theme::withAlpha(hovTrk ? pal.bgControlHover : pal.bgWell, 0.72f * fade),
+                            theme::withAlpha(hovTrk ? pal.borderStrong : pal.borderMediaBar, 0.65f * fade), 1.0f);
+        gfx.setColor(theme::withAlpha(dotCol, fade));
+        gfx.dc()->FillEllipse(D2D1::Ellipse({trkRc.left + 10.5f, midY}, 3.0f, 3.0f), gfx.brush());
+        gfx.drawText(modeLbl, {trkRc.left + 16.f, trkRc.top, trkRc.right - 5.f, trkRc.bottom}, 6,
+                     theme::withAlpha(pal.textPrimary, fade), DWRITE_TEXT_ALIGNMENT_CENTER);
+        rx -= 66.f;
+    }
     gfx.drawText(theme::fmtDuration(dur), {rx - 42.f, bTop, rx, bBot}, 5, secCol, DWRITE_TEXT_ALIGNMENT_TRAILING);
     rx -= 48.f;
 
@@ -243,6 +267,36 @@ void renderClipEditorView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
     // Keep player synced to active clip without resetting playback when already open
     if (player.currentPath() != rec->fullPath) {
         openOrSwitchClip(*rec, rt, player, false, true);
+    }
+
+    // Ensure Editor playback always plays both Game + Mic at exact slider/M/S positions
+    {
+        static std::wstring sEditorSyncedPath;
+        static float sSyncedGame = -1.f, sSyncedMic = -1.f;
+        static uint8_t sSyncedFlags = 0xFFu;
+        const float gEff = (rt.editorGameSolo || rt.editorMicSolo)
+            ? ((rt.editorGameSolo && !rt.editorGameMute) ? rt.editorGameGain : 0.0f)
+            : (rt.editorGameMute ? 0.0f : rt.editorGameGain);
+        const float mEff = (rt.editorGameSolo || rt.editorMicSolo)
+            ? ((rt.editorMicSolo && !rt.editorMicMute) ? rt.editorMicGain : 0.0f)
+            : (rt.editorMicMute ? 0.0f : rt.editorMicGain);
+        const bool isDefaultMix = !rt.editorGameMute && !rt.editorMicMute && !rt.editorGameSolo && !rt.editorMicSolo &&
+                                  std::abs(gEff - 1.0f) < 0.005f && std::abs(mEff - 1.0f) < 0.005f;
+        const int expectedMode = isDefaultMix ? 0 : ((gEff > 0.001f && mEff <= 0.001f) ? 1 : ((mEff > 0.001f && gEff <= 0.001f) ? 2 : 0));
+        const uint8_t mixFlags = static_cast<uint8_t>(
+            (rt.editorGameMute ? 1u : 0u) | (rt.editorMicMute ? 2u : 0u) |
+            (rt.editorGameSolo ? 4u : 0u) | (rt.editorMicSolo ? 8u : 0u));
+        if (sEditorSyncedPath != rec->fullPath ||
+            sSyncedGame != rt.editorGameGain || sSyncedMic != rt.editorMicGain ||
+            sSyncedFlags != mixFlags || player.audioMode() != expectedMode) {
+            player.setMixLevels(rt.editorGameGain, rt.editorMicGain,
+                                rt.editorGameMute, rt.editorMicMute,
+                                rt.editorGameSolo, rt.editorMicSolo);
+            sEditorSyncedPath = rec->fullPath;
+            sSyncedGame = rt.editorGameGain;
+            sSyncedMic = rt.editorMicGain;
+            sSyncedFlags = mixFlags;
+        }
     }
 
     // Request non-blocking waveform peaks & scrub filmstrip
@@ -401,38 +455,29 @@ void renderClipEditorView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
         lx += 88.f;
     }
 
-    // Right actions: [Reset] [Quick Trim] [Stems] [10 MB] [Export Mix]
+    // Right actions: [Status Badge] [Reset] [Quick Trim] [Stems] [10 MB]
+    // Top-right primary white CTA ("Save edit" in ui.cpp) saves the edited clip.
     const bool busy = exporter.isBusy();
-    const auto ak = exporter.activeKind();
     const trim::MixSettings mixSettings = buildMixSettings(rt);
     const std::wstring progText = busy ? formatExportProgress(exporter) : L"";
     const double expOutS = trimmed ? outS : -1.0;
 
     float rx = toolRc.right - 6.f;
-    const float ctaW = (ak == trim::ExportKind::MixedExport) ? 136.f : 118.f;
-    const std::wstring ctaLabel = (ak == trim::ExportKind::MixedExport) ? progText : L"Export Mix";
-    if (w.button(365, {rx - ctaW, by, rx, by + bh}, ctaLabel, BtnStyle::WhiteCta, player.isOpen() && !busy, L"", IconKind::Export)) {
-        exporter.startMixedExport(rec->fullPath, inS, expOutS, mixSettings, 0.0);
-    }
-    rx -= ctaW + 6.f;
-
-    const float shareW = (ak == trim::ExportKind::Share10Mb) ? 102.f : 64.f;
-    const std::wstring shareLbl = (ak == trim::ExportKind::Share10Mb) ? progText : L"10 MB";
-    if (w.button(364, {rx - shareW, by, rx, by + bh}, shareLbl, BtnStyle::Secondary, player.isOpen() && !busy)) {
+    constexpr float kShareW = 64.f;
+    if (w.button(364, {rx - kShareW, by, rx, by + bh}, L"10 MB", BtnStyle::Secondary, player.isOpen() && !busy)) {
         exporter.startShare10Mb(rec->fullPath, 9.2, inS, expOutS, mixSettings);
     }
-    rx -= shareW + 6.f;
+    rx -= kShareW + 6.f;
 
-    const float stemsW = (ak == trim::ExportKind::Stems) ? 80.f : 58.f;
-    const std::wstring stemsLbl = (ak == trim::ExportKind::Stems) ? progText : L"Stems";
-    if (w.button(363, {rx - stemsW, by, rx, by + bh}, stemsLbl, BtnStyle::Secondary, player.isOpen() && !busy)) {
+    constexpr float kStemsW = 58.f;
+    if (w.button(363, {rx - kStemsW, by, rx, by + bh}, L"Stems", BtnStyle::Secondary, player.isOpen() && !busy)) {
         exporter.startStems(rec->fullPath, inS, expOutS);
     }
-    rx -= stemsW + 6.f;
+    rx -= kStemsW + 6.f;
 
-    const float trimW = (ak == trim::ExportKind::Trim) ? 96.f : (compactTool ? 76.f : 86.f);
-    const std::wstring trimLbl = (ak == trim::ExportKind::Trim) ? progText : (compactTool ? L"Trim" : L"Quick Trim");
-    if (w.button(362, {rx - trimW, by, rx, by + bh}, trimLbl, BtnStyle::Secondary, player.isOpen() && dur > 0.5 && trimmed && !busy)) {
+    const float trimW = compactTool ? 76.f : 86.f;
+    if (w.button(362, {rx - trimW, by, rx, by + bh}, compactTool ? L"Trim" : L"Quick Trim",
+                 BtnStyle::Secondary, player.isOpen() && dur > 0.5 && trimmed && !busy)) {
         exporter.startTrim(rec->fullPath, inS, outS);
     }
     rx -= trimW + 6.f;
@@ -446,8 +491,16 @@ void renderClipEditorView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
         rx -= 58.f;
     }
 
-    if (busy && !progText.empty() && rx - lx > 96.f) {
-        gfx.drawText(progText, {lx, by, rx - 4.f, by + bh}, 5, pal.textSecondary, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    if (busy && !progText.empty()) {
+        const float badgeW = std::clamp(static_cast<float>(progText.size()) * 6.8f + 28.f, 88.f, 148.f);
+        if (rx - lx > badgeW + 6.f) {
+            const D2D1_RECT_F badgeRc{rx - badgeW, by + 2.f, rx, by + bh - 2.f};
+            gfx.drawRoundedRect(badgeRc, 6.f, pal.bgWell, pal.borderDefault, 1.0f);
+            gfx.setColor(pal.brandAccent);
+            gfx.dc()->FillEllipse(D2D1::Ellipse({badgeRc.left + 10.f, (badgeRc.top + badgeRc.bottom) * 0.5f}, 3.0f, 3.0f), gfx.brush());
+            gfx.drawText(progText, {badgeRc.left + 18.f, badgeRc.top, badgeRc.right - 8.f, badgeRc.bottom}, 5,
+                         pal.textPrimary, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
     }
 
     // 3. Multi-Track Waveform Timeline & Live Mixer

@@ -18,6 +18,7 @@ inline constexpr const wchar_t* kRunRegSubKey = L"Software\\Microsoft\\Windows\\
 inline constexpr const wchar_t* kRunRegValue = L"Snapback";
 inline constexpr UINT kTrayCallbackMsg = WM_APP + 101;
 inline constexpr UINT kWakeWindowMsg = WM_APP + 102;
+inline constexpr UINT kFrameReadyMsg = WM_APP + 103;
 inline constexpr UINT kHotkeyClipId = 1001;
 
 inline std::wstring defaultClipsRoot() {

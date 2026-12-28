@@ -1,4 +1,4 @@
-// clip_player.hpp — C++20, Windows 10/11 x64. Low-latency HW A/V player, instant scrub, live stem mixer, O(1) D2D swap.
+// clip_player.hpp — C++20, Windows 10/11 x64. Dual-thread HW-DXVA video + demand-driven dual-audio mixer, instant scrub.
 #pragma once
 
 #include <d2d1_1.h>
@@ -7,6 +7,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -17,6 +18,8 @@ namespace snapback {
 class ClipPlayer {
 public:
     ~ClipPlayer() { close(); }
+
+    void setFrameReadyCallback(std::function<void()> cb);
 
     bool open(const std::wstring& filePath, double startSec = 0.0, bool autoPlay = true);
     void close();
@@ -30,12 +33,12 @@ public:
     void setLoop(bool loop);
     void setPreviewRange(double inSec, double outSec);
 
-    // Smooth non-blocking scrub protocol (UI thread -> coalesced atomic worker)
+    // Smooth non-blocking scrub protocol (UI thread -> coalesced atomic video worker)
     void beginScrub();
     void scrubTo(double sec);
     void endScrub(double sec);
 
-    // Real-time Editor audio mixing (works on 3-track, 2-track, and 1-track clips)
+    // Real-time Editor & Theater audio mixing (demand-driven dual-stream mixer: always blends Game + Mic!)
     void setMixLevels(float gameVol, float micVol,
                       bool gameMute, bool micMute,
                       bool gameSolo, bool micSolo);
@@ -62,8 +65,10 @@ public:
     const std::wstring& currentPath() const { return currentPath_; }
 
 private:
-    void wakeWorker();
-    void playLoop(std::wstring filePath, double startSec);
+    void wakeWorkers();
+    void notifyFrameReady();
+    void videoLoop(std::wstring filePath, double startSec);
+    void audioLoop(std::wstring filePath, double startSec);
     double clampPos(double sec) const;
 
     std::wstring currentPath_;
@@ -72,19 +77,24 @@ private:
     uint32_t uploadW_ = 0, uploadH_ = 0, uploadPitch_ = 0;
     bool bmpNeedsUpload_ = false;
 
+    std::mutex cbMtx_;
+    std::function<void()> onFrameReady_;
+
     std::atomic<bool> stop_{false}, open_{false}, playing_{false}, loop_{true};
     std::atomic<bool> hasNewFrame_{false}, seekPending_{false};
     std::atomic<bool> scrubbing_{false}, resumeAfterScrub_{false};
     std::atomic<int> audCount_{0}, audioMode_{0};
     std::atomic<double> posSec_{0.0}, durSec_{0.0};
-    std::atomic<double> seekReqSec_{-1.0}, scrubTargetSec_{0.0};
+    std::atomic<double> seekReqSec_{-1.0}, audSeekReqSec_{-1.0}, scrubTargetSec_{0.0};
     std::atomic<double> rangeInSec_{0.0}, rangeOutSec_{0.0};
-    std::atomic<uint64_t> seekSeq_{0}, scrubSeq_{0}, cancelGen_{0};
+    std::atomic<double> audioClockSec_{0.0};
+    std::atomic<bool> audioClockLive_{false};
+    std::atomic<uint64_t> seekSeq_{0}, audSeekSeq_{0}, scrubSeq_{0}, cancelGen_{0};
     std::atomic<float> volume_{0.85f}, speed_{1.0f}, clipFps_{60.0f};
 
     std::atomic<float> rawGameVol_{1.0f}, rawMicVol_{1.0f};
     std::atomic<float> effGameVol_{1.0f}, effMicVol_{1.0f};
-    std::atomic<bool> useDefaultMix_{true};
+    std::atomic<bool> useDefaultMix_{false};
     std::atomic<uint32_t> mixGen_{0};
     std::atomic<float> playGamePeak_{0.0f}, playMicPeak_{0.0f};
 
@@ -96,7 +106,8 @@ private:
     uint32_t frameW_ = 0, frameH_ = 0, framePitch_ = 0;
     bool frameDirty_ = false;
 
-    std::thread worker_;
+    std::thread videoWorker_;
+    std::thread audioWorker_;
 };
 
 } // namespace snapback

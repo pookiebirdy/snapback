@@ -251,6 +251,13 @@ bool UiWidgets::topNavPill(int id, D2D1_RECT_F rc, IconKind icon, const std::wst
     if (fill.a > 0.003f || brd.a > 0.003f) {
         gfx_->drawRoundedRect(rc, rad, fill, brd, 1.0f);
     }
+    if (selT > 0.05f) {
+        const float cx = (rc.left + rc.right) * 0.5f;
+        const float halfW = 8.0f * selT;
+        const float barBottom = gfx_->snapPx(rc.bottom - 3.0f);
+        const D2D1_RECT_F indRc{cx - halfW, barBottom - 2.0f, cx + halfW, barBottom};
+        gfx_->drawRoundedRect(indRc, 1.0f, theme::withAlpha(pal_->brandAccent, selT), {0, 0, 0, 0}, 0.f);
+    }
 
     const Rgba fg = theme::lerpColor(pal_->textSecondary, pal_->textPrimary, std::max(selT, hv));
     const float cy = (rc.top + rc.bottom) * 0.5f;
@@ -521,10 +528,11 @@ ScrubResult UiWidgets::mediaScrubber(int id, D2D1_RECT_F rc, double posSec, doub
                               theme::withAlpha(pal_->scrubHover, pal_->scrubHover.a * alpha), {0, 0, 0, 0}, 0.f);
     }
 
-    // Crisp white progress fill
+    // Played scrubber fill blended subtly from Snapback brand accent toward crisp white
     if (curX > rc.left + 0.5f) {
+        const Rgba playedFill = theme::lerpColor(pal_->scrubFill, pal_->brandAccent, 0.28f);
         gfx_->drawRoundedRect({rc.left, cy - hh, curX, cy + hh}, hh,
-                              theme::withAlpha(pal_->scrubFill, alpha), {0, 0, 0, 0}, 0.f);
+                              theme::withAlpha(playedFill, alpha), {0, 0, 0, 0}, 0.f);
     }
 
     // Subtle moment peak markers integrated on track
@@ -536,7 +544,11 @@ ScrubResult UiWidgets::mediaScrubber(int id, D2D1_RECT_F rc, double posSec, doub
         }
     }
 
-    // White circular spring thumb
+    // White circular spring thumb with subtle brand accent outer ring on hover/drag
+    if (hv > 0.02f) {
+        gfx_->setColor(theme::withAlpha(pal_->brandAccent, 0.42f * hv * alpha));
+        gfx_->dc()->DrawEllipse(D2D1::Ellipse({curX, cy}, knobR + 2.0f, knobR + 2.0f), gfx_->brush(), 1.5f);
+    }
     gfx_->setColor(theme::withAlpha(pal_->scrubKnob, alpha));
     gfx_->dc()->FillEllipse(D2D1::Ellipse({curX, cy}, knobR, knobR), gfx_->brush());
     gfx_->setColor(Rgba{0.f, 0.f, 0.f, 0.22f * alpha});
