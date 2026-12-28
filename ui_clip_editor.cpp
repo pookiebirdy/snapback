@@ -315,17 +315,8 @@ void renderClipEditorView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
     }
     gfx.drawRoundedRect(stageRc, theme::kMetrics.stageRadius, {0.f, 0.f, 0.f, 0.f}, pal.borderSubtle, 1.0f);
 
-    // Top-left subtle game pill
-    const std::wstring& gName = rec->displayGame.empty() ? rec->gameFolder : rec->displayGame;
-    const Rgba gCol = catalog::rgbToRgba(rec->brandRgb, 1.0f);
-    const float gw = std::clamp(static_cast<float>(gName.size()) * 6.8f + 26.f, 64.f, 180.f);
-    const D2D1_RECT_F gamePill{stageRc.left + 12.f, stageRc.top + 12.f, stageRc.left + 12.f + gw, stageRc.top + 38.f};
-    gfx.drawRoundedRect(gamePill, 8.f, {0.047f, 0.047f, 0.059f, 0.78f}, pal.borderMediaBar, 1.0f);
-    gfx.setColor(gCol);
-    gfx.dc()->FillEllipse(D2D1::Ellipse({gamePill.left + 12.f, (gamePill.top + gamePill.bottom) * 0.5f}, 3.5f, 3.5f), gfx.brush());
-    gfx.drawText(gName, {gamePill.left + 21.f, gamePill.top, gamePill.right - 8.f, gamePill.bottom}, 6, pal.textPrimary);
-
     // Top-right floating glass status pill: 0:30.0 · Game + Mic · [⛶]
+    // (Game name already sits centered in the top bar right above the stage.)
     const wchar_t* trkLabel = (audioTracks >= 2) ? L"Game + Mic" : (audioTracks == 1 ? L"1 Track" : L"No Audio");
     const std::wstring statusTxt = theme::fmtDurationTenth(dur) + L"  \u00B7  " + trkLabel;
     const float statusTxtW = std::clamp(static_cast<float>(statusTxt.size()) * 6.6f + 16.f, 108.f, 210.f);
@@ -359,7 +350,7 @@ void renderClipEditorView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, 
         }
     }
 
-    const bool overStageOverlay = w.hit(pillRc) || w.hit(gamePill) || w.hit(scrubRc);
+    const bool overStageOverlay = w.hit(pillRc) || w.hit(scrubRc);
     if (dblClick && w.hit(stageRc) && !overStageOverlay && player.isOpen()) {
         rt.playerFullscreen = true;
         rt.fsIdleSec = 0.f;

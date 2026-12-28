@@ -708,6 +708,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
                 rt.tabAnim = 0.0f;
                 rt.motion.tabPane.snap(0.0f);
                 rt.motion.tabPane.setTarget(1.0f, 0.16f, anim::Curve::EaseOutStrong, rt.motion.enabled());
+            } else if (rt.activeTab == AppTab::Library && !rt.libraryGridMode) {
+                player.setPlaying(false);
+                rt.libraryGridMode = true;
+                rt.libraryDrawerOpen = false;
+                rt.clipsScroll = 0.f;
             }
             dirty = true;
         }

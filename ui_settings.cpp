@@ -119,9 +119,9 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, IconCache& icons, const theme::P
     if (activeCat == 0) {
         renderCaptureSettingsSection(w, gfx, icons, pal, x, r, y, cfg, rt, engine, wins, dropOpen, res);
     } else if (activeCat == 1) {
-        drawSectionHeading(gfx, pal, x, r, y, L"Audio", L"Independent game loopback and microphone capture with live peak levels.");
+        drawSectionHeading(gfx, pal, x, r, y, L"Audio", L"Game audio, microphone device, and volume levels.");
 
-        if (w.toggle(520, {x, y, r, y + 40.f}, L"Capture Game Audio", L"Record desktop or isolated game audio stream", cfg.audio.captureGameAudio)) {
+        if (w.toggle(520, {x, y, r, y + 40.f}, L"Capture Game Audio", L"Record game sound in every clip", cfg.audio.captureGameAudio)) {
             res.configDirty = true;
         }
         y += 46.f;
@@ -133,7 +133,7 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, IconCache& icons, const theme::P
         y += 48.f;
         w.peakMeterBar({x, y, r, y + 18.f}, L"GAME", rt.motion.gameMeter.value, rt.gamePeakHold, pal.waveGame, cfg.audio.captureGameAudio);
         y += 24.f;
-        if (w.toggle(522, {x, y, r, y + 40.f}, L"Isolate Game Process", L"Use per-process WASAPI loopback to exclude Discord & browsers", cfg.audio.processLoopbackOnly, cfg.audio.captureGameAudio)) {
+        if (w.toggle(522, {x, y, r, y + 40.f}, L"Game Audio Only", L"Mute Discord and browsers from your game track", cfg.audio.processLoopbackOnly, cfg.audio.captureGameAudio)) {
             res.configDirty = true;
         }
         y += 42.f;
@@ -176,7 +176,7 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, IconCache& icons, const theme::P
 
         drawHairline(gfx, pal, x, r, y);
 
-        if (w.toggle(526, {x, y, r, y + 42.f}, L"Separate Audio Tracks", L"Save 3-Track Mix + isolated Game & Mic stems for the Editor", cfg.audio.separateAudioTracks, cfg.audio.captureMic)) {
+        if (w.toggle(526, {x, y, r, y + 42.f}, L"Separate Audio Tracks", L"Keep Game and Mic separate so you can adjust them in Editor", cfg.audio.separateAudioTracks, cfg.audio.captureMic)) {
             res.configDirty = true;
         }
         y += 44.f;
@@ -227,24 +227,21 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, IconCache& icons, const theme::P
         }
         y += 44.f;
     } else {
-        drawSectionHeading(gfx, pal, x, r, y, L"System", L"Startup integration, tray behavior, accent color, and motion preferences.");
+        drawSectionHeading(gfx, pal, x, r, y, L"System", L"Startup, tray behavior, and appearance.");
 
         if (w.toggle(540, {x, y, r, y + 40.f}, L"Boot up with Windows", L"Launch Snapback automatically when you sign in", cfg.startup.runOnStartup)) {
             res.startupDirty = true;
             res.configDirty = true;
         }
         y += 44.f;
-        if (w.toggle(541, {x, y, r, y + 40.f}, L"Start Minimized in Tray", L"Keep the window hidden on launch so capture starts silently", cfg.startup.startMinimized)) {
+        if (w.toggle(541, {x, y, r, y + 40.f}, L"Start in Tray", L"Start quietly in the background without opening the window", cfg.startup.startMinimized)) {
             res.startupDirty = true;
             res.configDirty = true;
         }
         y += 44.f;
-        if (w.toggle(542, {x, y, r, y + 40.f}, L"Minimize to Tray", L"Hide to the notification area instead of the taskbar", cfg.startup.minimizeToTray)) {
+        if (w.toggle(543, {x, y, r, y + 40.f}, L"Keep Running in Tray", L"Stay running in the tray when you close the window", cfg.startup.closeToTray)) {
+            cfg.startup.minimizeToTray = false;
             res.startupDirty = true;
-            res.configDirty = true;
-        }
-        y += 44.f;
-        if (w.toggle(543, {x, y, r, y + 40.f}, L"Close to Tray", L"Continue buffering replays when closing the window", cfg.startup.closeToTray)) {
             res.configDirty = true;
         }
         y += 42.f;
@@ -256,17 +253,29 @@ void renderSetupView(UiWidgets& w, GfxD2D& gfx, IconCache& icons, const theme::P
             res.configDirty = true;
         }
         y += 40.f;
-        if (w.toggle(545, {x, y, r, y + 40.f}, L"Smooth Animations", L"Enable critically damped springs and eased transitions", cfg.style.smoothAnims)) {
+        if (w.toggle(545, {x, y, r, y + 40.f}, L"Smooth Motion", L"Enable smooth transitions and animations", cfg.style.smoothAnims)) {
             res.configDirty = true;
         }
         y += 42.f;
 
         drawHairline(gfx, pal, x, r, y);
 
-        gfx.drawText(L"Reset All Settings", {x, y, r - 160.f, y + 20.f}, 2, pal.textPrimary);
-        gfx.drawText(L"Restore default capture, audio, and hotkey values.", {x, y + 20.f, r - 160.f, y + 36.f}, 3, pal.textSecondary);
-        if (w.button(546, {r - 148.f, y + 2.f, r, y + 36.f}, L"Reset All Settings", BtnStyle::Danger)) {
-            res.resetClicked = true;
+        static bool sConfirmReset = false;
+        gfx.drawText(L"Reset All Settings", {x, y, r - 170.f, y + 20.f}, 2, pal.textPrimary);
+        gfx.drawText(sConfirmReset ? L"Click confirm to restore factory defaults." : L"Restore default capture, audio, and hotkey values.",
+                     {x, y + 20.f, r - 170.f, y + 36.f}, 3, sConfirmReset ? pal.statusWarn : pal.textSecondary);
+        if (w.button(546, {r - 158.f, y + 2.f, r, y + 36.f},
+                     sConfirmReset ? L"Confirm Reset" : L"Reset Settings",
+                     sConfirmReset ? BtnStyle::Danger : BtnStyle::Secondary)) {
+            if (sConfirmReset) {
+                sConfirmReset = false;
+                res.resetClicked = true;
+            } else {
+                sConfirmReset = true;
+            }
+        }
+        if (sConfirmReset && w.input() && w.input()->pressed && !w.hit({r - 158.f, y + 2.f, r, y + 36.f})) {
+            sConfirmReset = false;
         }
         y += 46.f;
     }

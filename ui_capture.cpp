@@ -205,7 +205,11 @@ void renderCaptureSettingsSection(UiWidgets& w, GfxD2D& gfx, IconCache& icons, c
     y += 64.f;
 
     gfx.drawText(L"Quality", {x, y, r, y + 16.f}, 4, pal.textSecondary);
-    if (w.segmented(607, {x, y + 22.f, r, y + 54.f}, {L"Compact", L"Balanced", L"Crisp"}, cfg.clip.qualityPreset)) {
+    const int prevQual = cfg.clip.qualityPreset;
+    if (w.segmented(607, {x, y + 22.f, r, y + 54.f}, {L"Compact", L"Balanced", L"Crisp"}, cfg.clip.qualityPreset) &&
+        cfg.clip.qualityPreset != prevQual) {
+        constexpr int kQualMbps[3] = {12, 22, 36};
+        cfg.clip.bitrateMbps = kQualMbps[std::clamp(cfg.clip.qualityPreset, 0, 2)];
         res.configDirty = true;
     }
     y += 64.f;
@@ -232,33 +236,15 @@ void renderCaptureSettingsSection(UiWidgets& w, GfxD2D& gfx, IconCache& icons, c
 
     drawHairline(gfx, pal, x, r, y);
 
-    // 5. Capture Behavior Toggles
-    gfx.drawText(L"CAPTURE BEHAVIOR", {x, y, r, y + 16.f}, 4, pal.textMuted);
+    // 5. Simple Capture Behavior (2 clear options; disk ring & border-hide stay on automatically)
+    gfx.drawText(L"BEHAVIOR", {x, y, r, y + 16.f}, 4, pal.textMuted);
     y += 22.f;
 
-    if (w.toggle(611, {x, y, r, y + 40.f}, L"Disk Replay Buffer", L"Store long replay rings on disk to keep memory usage low", cfg.clip.useDiskRing)) {
+    if (w.toggle(613, {x, y, r, y + 40.f}, L"Pause When Alt-Tabbed", L"Pause recording whenever you switch away from the game", cfg.clip.onlyWhenFocused)) {
         res.configDirty = true;
     }
-    y += 42.f;
-    if (w.toggle(612, {x, y, r, y + 40.f}, L"Selected Windows Only", L"Ignore desktop and unselected background apps", cfg.clip.onlySelectedWindows)) {
-        res.configDirty = true;
-    }
-    y += 42.f;
-    if (w.toggle(613, {x, y, r, y + 40.f}, L"Focused Window Only", L"Pause recording when you alt-tab out of the armed window", cfg.clip.onlyWhenFocused)) {
-        res.configDirty = true;
-    }
-    y += 42.f;
-    bool behindWin = !cfg.clip.hideCaptureBorder;
-    if (w.toggle(614, {x, y, r, y + 40.f}, L"Capture Behind Windows", L"Disable capture border suppression for layered overlays", behindWin)) {
-        cfg.clip.hideCaptureBorder = !behindWin;
-        res.configDirty = true;
-    }
-    y += 42.f;
-    if (w.toggle(615, {x, y, r, y + 40.f}, L"Capture Mouse Cursor", L"Include the pointer inside saved gameplay replays", cfg.clip.captureCursor)) {
-        res.configDirty = true;
-    }
-    y += 42.f;
-    if (w.toggle(616, {x, y, r, y + 40.f}, L"Skip Idle Frames", L"Throttle frame capture on completely static menus", cfg.clip.adaptiveIdleSkip)) {
+    y += 44.f;
+    if (w.toggle(615, {x, y, r, y + 40.f}, L"Capture Mouse Cursor", L"Show your mouse cursor in saved clips", cfg.clip.captureCursor)) {
         res.configDirty = true;
     }
     y += 44.f;

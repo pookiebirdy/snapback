@@ -40,7 +40,8 @@ const ClipRecord* findClipByPath(const ClipLibrary& lib, const std::wstring& pat
     return nullptr;
 }
 
-std::wstring activeGameTitle(const AppRuntime& rt, const ClipLibrary& lib, bool& outShowDot, bool& outDotLive, bool& outDotWarn) {
+std::wstring activeGameTitle(const AppSettings& cfg, const AppRuntime& rt, const ClipLibrary& lib,
+                             bool& outShowDot, bool& outDotLive, bool& outDotWarn) {
     outShowDot = false;
     outDotLive = false;
     outDotWarn = false;
@@ -54,11 +55,14 @@ std::wstring activeGameTitle(const AppRuntime& rt, const ClipLibrary& lib, bool&
         const std::wstring g = rt.engine.armedDisplay.empty()
             ? theme::shortGameLabel(rt.engine.armedExe)
             : rt.engine.armedDisplay;
-        return L"Armed · " + (g.empty() ? std::wstring(L"Game") : g);
+        return g.empty() ? std::wstring(L"Live") : g;
     }
 
-    if (const ClipRecord* rec = findClipByPath(lib, rt.selectedClipPath)) {
-        return rec->displayGame.empty() ? theme::shortGameLabel(rec->gameFolder) : rec->displayGame;
+    const bool viewingClip = (rt.activeTab == AppTab::Editor) || (rt.activeTab == AppTab::Library && !rt.libraryGridMode);
+    if (viewingClip) {
+        if (const ClipRecord* rec = findClipByPath(lib, rt.selectedClipPath)) {
+            return rec->displayGame.empty() ? theme::shortGameLabel(rec->gameFolder) : rec->displayGame;
+        }
     }
 
     if (rt.engine.armed) {
@@ -67,10 +71,14 @@ std::wstring activeGameTitle(const AppRuntime& rt, const ClipLibrary& lib, bool&
         const std::wstring g = rt.engine.armedDisplay.empty()
             ? theme::shortGameLabel(rt.engine.armedExe)
             : rt.engine.armedDisplay;
-        return L"Armed · " + (g.empty() ? std::wstring(L"Game") : g);
+        return g.empty() ? std::wstring(L"Armed") : g;
     }
 
-    return L"Snapback";
+    if (cfg.clip.autoDetectGame) {
+        outShowDot = true;
+        return L"Auto · Ready";
+    }
+    return L"Pick Game";
 }
 
 void drawSavedPill(GfxD2D& gfx, const theme::Palette& pal, D2D1_RECT_F rc, float timer) {
@@ -242,7 +250,7 @@ void UiController::drawTopBar(D2D1_RECT_F barRc, AppSettings& cfg, AppRuntime& r
     // Center clickable title pill
     const D2D1_RECT_F titleRc = centerTitleRect(barRc);
     bool showDot = false, dotLive = false, dotWarn = false;
-    const std::wstring title = activeGameTitle(rt, lib, showDot, dotLive, dotWarn);
+    const std::wstring title = activeGameTitle(cfg, rt, lib, showDot, dotLive, dotWarn);
     UiInput* inp = widgets_.input();
     const bool titleHov = inp && widgets_.noModal() && widgets_.hit(titleRc);
     if (titleHov) widgets_.setCursor(CursorKind::Hand);
@@ -273,17 +281,16 @@ void UiController::drawTopBar(D2D1_RECT_F barRc, AppSettings& cfg, AppRuntime& r
         gfx_.drawText(title, titleRc, 1, titleCol, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
-    // Right CTA pill: "Save clip" when viewing/editing a clip (asks to add cut clip to Library);
-    // only shows "Save replay" on Library Grid/Settings when a game is actively buffering.
+    // Right CTA pill: "Save clip" only in Editor (opens dead-simple Add to Clips / 10 MB popover);
+    // elsewhere only shown as "Save replay" while a game is actively buffering.
     const D2D1_RECT_F ctaRc{winW - 234.0f, 8.0f, winW - 126.0f, 40.0f};
     const ClipRecord* openRec = findClipByPath(lib, rt.selectedClipPath);
-    const bool onActiveClip = (openRec != nullptr) &&
-                              (rt.activeTab == AppTab::Editor || (rt.activeTab == AppTab::Library && !rt.libraryGridMode));
-    if (!onActiveClip) rt.savePopoverOpen = false;
+    const bool inEditorWithClip = (openRec != nullptr && rt.activeTab == AppTab::Editor);
+    if (!inEditorWithClip) rt.savePopoverOpen = false;
 
     if (rt.savedToastTimer > 0.0f) {
         drawSavedPill(gfx_, pal, ctaRc, rt.savedToastTimer);
-    } else if (onActiveClip) {
+    } else if (inEditorWithClip) {
         const bool busy = exporter.isBusy();
         const int pct = std::clamp(static_cast<int>(std::round(exporter.progress() * 100.0f)), 0, 100);
         wchar_t busyBuf[32]{};
@@ -447,10 +454,8 @@ void UiController::drawSaveClipPopover(D2D1_RECT_F anchorRc, AppRuntime& rt, Cli
     const float open01 = rt.motion.stepSpring(rt.motion.savePopoverFade, rt.savePopoverOpen ? 1.0f : 0.0f, anim::presets::kDockFade);
     if (open01 <= 0.01f || !rec) return;
 
-    const int audioTracks = std::max(rec->audioTracks, player.audioStreamCount());
-    const bool showStems = (audioTracks >= 2);
-    const float popW = 246.0f;
-    const float popH = showStems ? 174.0f : 142.0f;
+    constexpr float popW = 240.0f;
+    constexpr float popH = 140.0f;
     UiInput* inp = widgets_.input();
     const float winW = inp ? inp->winW : 1280.0f;
     const float right = std::clamp(anchorRc.right, popW + 12.0f, winW - 12.0f);
@@ -514,16 +519,6 @@ void UiController::drawSaveClipPopover(D2D1_RECT_F anchorRc, AppRuntime& rt, Cli
             rt.savePopoverOpen = false;
             rt.toast = {L"Compressing 10 MB clip...", 2.0f, 2.0f};
             rt.motion.toast.show(2.0f, rt.motion.enabled());
-        }
-    }
-    if (showStems) {
-        y += 36.0f;
-        if (widgets_.button(932, {px, y, pr, y + 26.0f}, L"Export WAV stems", BtnStyle::Ghost, !busy)) {
-            if (exporter.startStems(rec->fullPath, inS, trimmed ? outS : -1.0)) {
-                rt.savePopoverOpen = false;
-                rt.toast = {L"Exporting WAV stems...", 2.0f, 2.0f};
-                rt.motion.toast.show(2.0f, rt.motion.enabled());
-            }
         }
     }
 }

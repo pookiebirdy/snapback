@@ -14,7 +14,6 @@
 namespace snapback {
 namespace {
 
-constexpr int kIdDrawerToggle = 410;
 constexpr int kIdGridToggle   = 411;
 constexpr int kIdQuickEdit    = 412;
 constexpr int kIdAudioMode    = 415;
@@ -31,7 +30,6 @@ constexpr int kIdGridRefresh  = 302;
 constexpr int kIdGridSort     = 303;
 constexpr int kIdGridMore     = 329;
 constexpr int kIdGridFav      = 340;
-constexpr int kIdGridResume   = 342;
 constexpr int kIdGridClearX   = 343;
 constexpr int kIdGridReset    = 344;
 constexpr int kIdGridScroll   = 390;
@@ -455,19 +453,16 @@ void renderTheaterStage(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2
     const float basePillY = std::floor(stageRc.bottom - 18.f - kPillH);
     const D2D1_RECT_F basePillRc{pillX, basePillY, pillX + pillW, basePillY + kPillH};
 
-    wchar_t clipsLbl[40]{};
-    std::swprintf(clipsLbl, 40, L"Clips (%zu)", allItems.size());
-    const float clipsPillW = std::clamp(static_cast<float>(std::wcslen(clipsLbl)) * 6.8f + 42.f, 88.f, 134.f);
+    // Simple top-left navigation pills: "← Clips" (back to grid) + "Edit" (open Editor)
     const float topY = stageRc.top + 12.f;
-    const D2D1_RECT_F rLibPill{stageRc.left + 12.f, topY, stageRc.left + 12.f + 88.f, topY + 30.f};
-    const D2D1_RECT_F rClipsPill{rLibPill.right + 6.f, topY, rLibPill.right + 6.f + clipsPillW, topY + 30.f};
-    const D2D1_RECT_F rEditPill{rClipsPill.right + 6.f, topY, rClipsPill.right + 74.f, topY + 30.f};
+    const D2D1_RECT_F rLibPill{stageRc.left + 12.f, topY, stageRc.left + 12.f + 82.f, topY + 30.f};
+    const D2D1_RECT_F rEditPill{rLibPill.right + 6.f, topY, rLibPill.right + 74.f, topY + 30.f};
     const D2D1_RECT_F topStripBounds{rLibPill.left - 6.f, rLibPill.top - 6.f, rEditPill.right + 6.f, rEditPill.bottom + 6.f};
 
     const bool scrubbingNow = player.isScrubbing() ||
                               ((inp->activeId == kIdScrubber || inp->activeId == kIdVolumeSlider) && inp->down);
     const bool overHud = w.hit(basePillRc) || w.hit(topStripBounds);
-    const bool showBar = !player.isPlaying() || scrubbingNow || rt.libraryDrawerOpen || overHud || (rt.fsIdleSec < 2.2f);
+    const bool showBar = !player.isPlaying() || scrubbingNow || overHud || (rt.fsIdleSec < 2.2f);
     const float alpha = std::clamp(
         rt.motion.stepSpring(rt.motion.transportFade, showBar ? 1.f : 0.f, anim::presets::kDockFade),
         0.f, 1.f);
@@ -475,18 +470,12 @@ void renderTheaterStage(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2
 
     const D2D1_RECT_F pillRc{pillX, std::floor(basePillY + dockOffsetY), pillX + pillW, std::floor(basePillY + dockOffsetY + kPillH)};
 
-    // Always-visible top-left translucent navigation pills (fade smoothly with transport alpha)
     bool overlayAction = false;
-    if (drawFrostedStagePill(gfx, pal, w, rt, kIdGridToggle, rLibPill, IconKind::Back, L"Library", false, alpha)) {
+    if (drawFrostedStagePill(gfx, pal, w, rt, kIdGridToggle, rLibPill, IconKind::Back, L"Clips", false, alpha)) {
         player.setPlaying(false);
         rt.libraryGridMode = true;
         rt.libraryDrawerOpen = false;
         rt.clipsScroll = 0.f;
-        rt.fsIdleSec = 0.f;
-        overlayAction = true;
-    }
-    if (drawFrostedStagePill(gfx, pal, w, rt, kIdDrawerToggle, rClipsPill, IconKind::ViewShelf, clipsLbl, rt.libraryDrawerOpen, alpha)) {
-        rt.libraryDrawerOpen = !rt.libraryDrawerOpen;
         rt.fsIdleSec = 0.f;
         overlayAction = true;
     }
@@ -683,18 +672,9 @@ void renderGridView(UiWidgets& w, GfxD2D& gfx, const theme::Palette& pal, D2D1_R
     const float r = pane.right - 10.f;
     const float gy = pane.top + 6.f;
     const bool hasAnyClips = !lib.items().empty();
-    const bool hasLoadedClip = !rt.selectedClipPath.empty() && findClipByPath(lib.items(), rt.selectedClipPath) != nullptr;
 
-    // Clean right-aligned toolbar geometry
+    // Clean right-aligned toolbar geometry: [Search] [Sort] [Folder] [Refresh]
     float rx = r;
-    if (hasLoadedClip) {
-        const D2D1_RECT_F rResumeBtn{rx - 102.f, gy, rx, gy + 30.f};
-        if (w.button(kIdGridResume, rResumeBtn, L"Resume", BtnStyle::Secondary, true, L"", IconKind::Play)) {
-            rt.libraryGridMode = false;
-            rt.fsIdleSec = 0.f;
-        }
-        rx -= 108.f;
-    }
     if (w.iconButton(kIdGridRefresh, {rx - 30.f, gy, rx, gy + 30.f}, IconKind::Refresh, false, BtnStyle::Secondary)) {
         res.refreshClipsClicked = true;
     }
