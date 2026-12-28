@@ -766,21 +766,59 @@ bool ClipExporter::consumeResult(std::wstring& outMessage, bool& outRefreshClips
 }
 
 void playSnapChime() {
+    // Crisp stereo 2-note crystalline chime (A5 -> E6 with warm harmonic tail & subtle stereo shimmer)
     static const std::vector<uint8_t> kWav = []() {
-        const uint32_t sr = 44100, frames = sr / 6;
-        std::vector<uint8_t> w(44 + frames * 2, 0);
+        constexpr uint32_t sr = 48000;
+        constexpr uint32_t ch = 2;
+        constexpr uint32_t frames = (sr * 46) / 100; // 460 ms
+        constexpr uint32_t dataBytes = frames * ch * sizeof(int16_t);
+        std::vector<uint8_t> w(44 + dataBytes, 0);
         auto w32 = [&](size_t o, uint32_t v) { std::memcpy(w.data() + o, &v, 4); };
         auto w16 = [&](size_t o, uint16_t v) { std::memcpy(w.data() + o, &v, 2); };
-        std::memcpy(w.data(), "RIFF", 4); w32(4, static_cast<uint32_t>(w.size() - 8));
-        std::memcpy(w.data() + 8, "WAVEfmt ", 8); w32(16, 16); w16(20, 1); w16(22, 1);
-        w32(24, sr); w32(28, sr * 2); w16(32, 2); w16(34, 16);
-        std::memcpy(w.data() + 36, "data", 4); w32(40, frames * 2);
-        double ph = 0.0;
+        std::memcpy(w.data(), "RIFF", 4);
+        w32(4, 36 + dataBytes);
+        std::memcpy(w.data() + 8, "WAVEfmt ", 8);
+        w32(16, 16);
+        w16(20, 1);
+        w16(22, ch);
+        w32(24, sr);
+        w32(28, sr * ch * 2);
+        w16(32, ch * 2);
+        w16(34, 16);
+        std::memcpy(w.data() + 36, "data", 4);
+        w32(40, dataBytes);
+
+        constexpr double kTwoPi = 6.283185307179586;
+        auto synthNote = [](double localT, double freq, double decayRate, double stereoSign) -> double {
+            if (localT < 0.0) return 0.0;
+            const double atk = std::min(1.0, localT / 0.0045);
+            const double env = atk * std::exp(-localT * decayRate);
+            const double det = freq + stereoSign * 1.15;
+            const double f1 = std::sin(kTwoPi * det * localT);
+            const double f2 = 0.28 * std::sin(kTwoPi * (det * 2.0) * localT) * std::exp(-localT * 9.0);
+            const double f3 = 0.09 * std::sin(kTwoPi * (det * 3.0) * localT) * std::exp(-localT * 16.0);
+            return env * (f1 + f2 + f3);
+        };
+
         for (uint32_t i = 0; i < frames; ++i) {
-            const double t = static_cast<double>(i) / frames;
-            ph += 6.2831853 * (780.0 + 660.0 * t) / sr;
-            const int16_t sm = static_cast<int16_t>(std::sin(ph) * std::sin(3.1415926 * t) * std::exp(-t * 3.8) * 8400.0);
-            std::memcpy(w.data() + 44 + i * 2, &sm, 2);
+            const double t = static_cast<double>(i) / static_cast<double>(sr);
+            const double tailFade = (i > frames - 960) ? (static_cast<double>(frames - i) / 960.0) : 1.0;
+
+            // Note 1 (A5 = 880 Hz at 0ms) + Note 2 (E6 = 1318.51 Hz + warm E5 body at 78ms)
+            const double l1 = synthNote(t, 880.0, 10.5, -1.0);
+            const double r1 = synthNote(t, 880.0, 10.5, +1.0);
+            const double l2 = 1.12 * synthNote(t - 0.078, 1318.51, 7.8, +1.0)
+                            + 0.24 * synthNote(t - 0.078, 659.25, 9.5, -0.5);
+            const double r2 = 1.12 * synthNote(t - 0.078, 1318.51, 7.8, -1.0)
+                            + 0.24 * synthNote(t - 0.078, 659.25, 9.5, +0.5);
+
+            const double sL = std::tanh((l1 * 0.56 + l2 * 0.66) * 1.05) * 0.54 * tailFade;
+            const double sR = std::tanh((r1 * 0.56 + r2 * 0.66) * 1.05) * 0.54 * tailFade;
+            const int16_t pcmL = static_cast<int16_t>(std::clamp(sL * 32767.0, -32767.0, 32767.0));
+            const int16_t pcmR = static_cast<int16_t>(std::clamp(sR * 32767.0, -32767.0, 32767.0));
+            const size_t off = 44 + static_cast<size_t>(i) * 4;
+            std::memcpy(w.data() + off, &pcmL, 2);
+            std::memcpy(w.data() + off + 2, &pcmR, 2);
         }
         return w;
     }();

@@ -3,6 +3,7 @@
 #include "clip_library.hpp"
 #include "clip_player.hpp"
 #include "mf_trim.hpp"
+#include "overlay_toast.hpp"
 #include "paths.hpp"
 #include "settings.hpp"
 #include "startup.hpp"
@@ -756,16 +757,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
         wc.keyEsc = wc.keyF = wc.keySpace = wc.keyLeft = wc.keyRight = false;
         wc.keyI = wc.keyO = wc.keyM = wc.keyJ = wc.keyK = wc.keyL = false;
 
+        static ULONGLONG sClipPendingUntilMs = 0;
         const ULONGLONG nowMs = GetTickCount64();
         const bool hkDown = (!hkOk) ? winenum::isHotkeyDown(cfg.clip.hotkey) : false;
         if (!rt.capturingHotkey && (wantClip || (!hkOk && hkDown && !hkWas)) && (nowMs - lastHkMs >= 450ULL)) {
             lastHkMs = nowMs;
+            sClipPendingUntilMs = nowMs + 4000ULL;
             engine.triggerClip();
             dirty = true;
         }
         hkWas = hkDown;
 
         if (std::wstring savedClip, saveErr; engine.consumeSavedClip(savedClip, saveErr)) {
+            sClipPendingUntilMs = 0;
+            const auto telNow = engine.telemetrySnapshot();
             if (!savedClip.empty()) {
                 rt.clipPulse = 1.0f;
                 rt.savedToastTimer = 2.0f;
@@ -773,10 +778,25 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
                 else libScanned = false;
                 rt.toast = {L"Clip saved!", 2.4f, 2.4f};
                 rt.motion.toast.show(2.4f, rt.motion.enabled());
-                tray.showBalloon(L"Snapback Saved", std::filesystem::path(savedClip).filename().wstring());
+
+                std::wstring gameLbl = telNow.armedDisplay;
+                if (gameLbl.empty() && !telNow.armedExe.empty()) gameLbl = theme::shortGameLabel(telNow.armedExe);
+                if (gameLbl.empty()) {
+                    const std::wstring stem = std::filesystem::path(savedClip).stem().wstring();
+                    const size_t us = stem.find(L'_');
+                    gameLbl = (us != std::wstring::npos && us > 0) ? stem.substr(0, us) : L"Gameplay";
+                }
+                int clipDurSec = cfg.clip.durationSec;
+                const std::wstring stem = std::filesystem::path(savedClip).stem().wstring();
+                if (const size_t us = stem.rfind(L'_'); us != std::wstring::npos && stem.size() > us + 2 && stem.back() == L's') {
+                    const int parsed = _wtoi(stem.substr(us + 1, stem.size() - us - 2).c_str());
+                    if (parsed > 0) clipDurSec = parsed;
+                }
+                overlay::showClipSavedToast(gameLbl, clipDurSec, telNow.armedHwnd);
             } else if (!saveErr.empty()) {
                 rt.toast = {saveErr, 2.4f, 2.4f};
                 rt.motion.toast.show(2.4f, rt.motion.enabled());
+                overlay::showClipErrorToast(saveErr, telNow.armedHwnd);
             }
             dirty = true;
         }
@@ -789,7 +809,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
         syncFullscreen(hwnd, wc, rt.playerFullscreen, wasFs, savedWp, bg.get(), windowVisible);
         if (!windowVisible || IsIconic(hwnd)) {
             if (bg || ui) releaseUi(rt, engine, lib, player, ui, bg);
-            MsgWaitForMultipleObjects(0, nullptr, FALSE, hkOk ? 250u : 50u, QS_ALLINPUT);
+            const DWORD idleWait = (nowMs < sClipPendingUntilMs) ? 35u : (hkOk ? 250u : 50u);
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, idleWait, QS_ALLINPUT);
             QueryPerformanceCounter(&tPrev);
             continue;
         }
@@ -937,6 +958,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
 
     if (hkOk) UnregisterHotKey(hwnd, paths::kHotkeyClipId);
     settings::save(cfg);
+    overlay::shutdown();
     exporter.shutdown();
     player.setFrameReadyCallback(nullptr);
     player.close();

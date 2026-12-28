@@ -45,6 +45,7 @@ set(SNAPBACK_UI_SRCS
     ui_clip_editor.cpp
     ui_settings.cpp
     ui.cpp
+    overlay_toast.cpp
     main.cpp
     resource.rc
     snapback.ico
@@ -81,6 +82,7 @@ set(SNAPBACK_HDRS
     gfx_d2d.hpp
     widgets.hpp
     ui_tabs.hpp
+    overlay_toast.hpp
 )
 
 add_executable(Snapback WIN32 ${SNAPBACK_CORE_SRCS} ${SNAPBACK_UI_SRCS} ${SNAPBACK_HDRS})
